@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.vercel/
+.bun-cache/
+*.db
+*.db-journal
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+*.gz
+.DS_Store
+*.tsbuildinfo*

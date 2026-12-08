@@ -1,0 +1,14 @@
+services:
+  kebun-raka:
+    build: .
+    ports:
+      - "4173:4173"
+    environment:
+      # Database file di volume persisten; ganti dengan URL Turso
+      # (libsql://...) + TURSO_AUTH_TOKEN bila ingin memakai database server.
+      TURSO_DATABASE_URL: file:/data/kebun-raka.db
+    volumes:
+      - kebun-raka-data:/data
+
+volumes:
+  kebun-raka-data:

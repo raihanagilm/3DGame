@@ -1,0 +1,1 @@
+{"$schema":"https://openapi.vercel.sh/vercel.json","buildCommand":"bun install && bun run build","framework":null,"outputDirectory":"client/dist","rewrites":[{"destination":"/index.html","source":"/((?!api/).*)"}]}

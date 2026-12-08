@@ -1,0 +1,11 @@
+export { TEN_WORKERS } from './workerCatalog';
+export { KasirIndomaret } from './KasirIndomaret';
+export { KasirAlfamart } from './KasirAlfamart';
+export { Apoteker } from './Apoteker';
+export { KapsterBarber } from './KapsterBarber';
+export { PetugasLaundry } from './PetugasLaundry';
+export { PenjagaMadura } from './PenjagaMadura';
+export { PemilikKelontong } from './PemilikKelontong';
+export { IbuWarteg } from './IbuWarteg';
+export { AbangBakso } from './AbangBakso';
+export { PenjagaKonter } from './PenjagaKonter';

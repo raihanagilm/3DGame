@@ -1,0 +1,10 @@
+export { Indomaret } from './Indomaret';
+export { Alfamart } from './Alfamart';
+export { ApotekKita } from './ApotekKita';
+export { Barbershop } from './Barbershop';
+export { LaundryExpress } from './LaundryExpress';
+export { WarungMadura } from './WarungMadura';
+export { TokoKelontong } from './TokoKelontong';
+export { WartegBahari } from './WartegBahari';
+export { WarungBakso } from './WarungBakso';
+export { KonterPulsa } from './KonterPulsa';
