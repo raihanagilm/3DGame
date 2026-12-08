@@ -1,106 +1,133 @@
-# Kebun Raka — 3DGame
+# Kebun Raka — Demo Vercel (dengan Database Server)
 
-Game simulasi kampung 3D bergaya Harvest Moon: Raka (14 tahun) menghidupkan
-kembali kebun Kakek Tono selama satu tahun (4 musim × 30 hari). Dibangun
-dengan React + React Three Fiber, memakai aset 3D asli buatan Raihan.
+Versi demo dari game **Kebun Raka Simpan Progress** untuk ditunjukkan ke
+teman lewat URL publik Vercel. Demo ini **tetap memakai database server
+sungguhan**: Vercel tidak bisa menjalankan file SQLite lokal secara
+persisten, jadi databasenya memakai **Turso** (libSQL, kompatibel SQLite,
+gratis) yang diakses API route serverless lewat drizzle-orm.
 
-Live demo: https://kebun-raka.vercel.app/
+## Cara kerja
 
-## Struktur repo
+- Client memanggil action lewat `POST /api/actions`:
+  - **Akun:** `register`, `login`, `logout`, `me`.
+  - **Simpanan per akun:** `listSaves`, `getSave`, `saveGame`, `deleteSave`
+    (slot 1–3 + autosave, struktur data save sama seperti versi utama).
+  - **Mini game mode bebas:** `getMiniGameScores`, `saveMiniGameScore`.
+- API route ada di folder `api/` (`actions.ts` + `_lib.ts`): menjalankan
+  logika action dengan drizzle-orm + `@libsql/client`, membaca kredensial
+  dari environment variables `TURSO_DATABASE_URL` dan `TURSO_AUTH_TOKEN`.
+- Tabel `users`, `sessions`, `game_saves`, dan `minigame_scores` dibuat
+  otomatis saat cold start (`CREATE TABLE IF NOT EXISTS`), jadi tidak ada
+  langkah migrasi manual. Tabel `game_saves` lama (sebelum ada akun)
+  dibangun ulang otomatis dengan kolom `user_id`; baris lamanya menjadi
+  "warisan" (`user_id` NULL) dan tidak ditampilkan ke akun mana pun.
+- **Fallback darurat:** bila env database belum dipasang, API menjawab
+  `503 database_not_configured` dan client meniru akun + penyimpanan di
+  localStorage browser pemain, dengan kunci terpisah per username, agar
+  demo tetap bisa dimainkan. Data fallback hanya ada di browser itu;
+  begitu env terpasang dan redeploy, database server menjadi jalur utama.
 
-| Lokasi | Isi |
-|---|---|
-| `client/` | Client game utama (React Three Fiber): dunia simulasi 17 map route/teleport, dialog bergaya percakapan, misi, toko, ternak, skill, menu awal Mode Select, Mini Games Bebas, Ensiklopedia. |
-| `api/` | API serverless Vercel (`actions.ts` + `_lib.ts`): akun (register/login/sesi), simpanan per akun, dan skor mini game, memakai drizzle-orm + Turso (libSQL). |
-| `scripts/` | `local-server.ts` — server lokal (Bun) untuk menjalankan game + API di laptop tanpa Vercel. |
-| `mini-games/` | Proyek standalone mini game boss 3D (Vite + React + TS + React Three Fiber): aset Tahap 1, background Tahap 2, dan logika Tahap 3 — 5 boss (Slime, Golem, Cyclops, Bat, Fire) dengan Mode Cerita sesuai `mini-games/KONSEP_MINIGAME_DAN_ASET.md` dan Mode Bebas Kejar Skor. |
-| `vercel.json` | Konfigurasi deploy Vercel untuk paket utama (root repo ini adalah root proyek Vercel). |
-| `Dockerfile`, `docker-compose.yml` | Cara menjalankan paket utama di laptop dengan Docker (lihat bawah). |
+## Akun dan alur awal
 
-Paket utama sengaja ditaruh di **root repo** (bukan subfolder) supaya
-`vercel.json`, folder `api/`, dan build client tetap persis seperti paket
-yang sudah ter-deploy dan terverifikasi live.
+Urutan saat game dibuka:
 
-## Menjalankan lokal (tanpa Docker)
+1. **Loading screen** — logo Kebun Raka, bilah kemajuan, dan tips bermain
+   berganti.
+2. **Masuk / Buat Akun** — username 3–20 karakter (huruf, angka, garis
+   bawah) dan password minimal 6 karakter. Password disimpan sebagai hash
+   PBKDF2 (WebCrypto, dengan garam acak), tidak pernah sebagai teks biasa.
+   Login menghasilkan token sesi (berlaku 30 hari) yang dikirim client di
+   header `Authorization: Bearer <token>`; tanpa token valid, action
+   simpanan dan skor menjawab `401`.
+3. **Menu Utama** — menampilkan nama akun, dengan pilihan:
+   - **Lanjutkan**: memuat simpanan terbaru milik akun itu.
+   - **Permainan Baru**: memilih slot 1–3 (menimpa perlu konfirmasi).
+   - **Muat Permainan**: daftar slot akun itu dengan pratinjau hari dan
+     uang, plus hapus simpanan.
+   - **Mini Games**: mode bebas 5 mini game boss (lihat bawah).
+   - **Cara Bermain**: ringkasan kontrol.
+   - **Keluar Akun**.
+4. **Dunia simulasi** baru dimuat sesudah pemain memilih dari menu. Dari
+   menu jeda di dalam game (tombol Menu / Esc) ada pilihan Mini Games,
+   **Kembali ke Menu Utama**, dan **Keluar Akun**.
 
-```bash
-bun install
-bun run build
-bun run serve:local   # http://localhost:4173
-```
+Setiap akun punya progress sendiri-sendiri: simpanan, dan rekor mini
+game, tersimpan per `user_id` sehingga tidak tercampur antar akun.
 
-Tanpa database, API menjawab `503 database_not_configured` dan client
-memakai fallback localStorage per akun di browser. Untuk database file
-lokal (persisten):
+## Mini Games (mode bebas)
 
-```bash
-TURSO_DATABASE_URL=file:./kebun-raka.db bun run serve:local
-```
+Dari menu utama atau menu jeda, 5 mini game boss bisa dimainkan bebas
+tanpa lewat misi/wilayah monster: Pecah Gelembung Lendir (Slime), Pukul
+Titik Retak (Golem), Panahan Sasaran (Cyclops), Lari Gua Seribu Sayap
+(Bat), dan Siram Bara (Fire). Bedanya dari versi misi:
 
-## Docker
+- Tujuannya **kejar skor setinggi-tingginya** (sesi berwaktu/gelombang),
+  bukan lulus/gagal ambang cerita. Di akhir sesi tampil skor, bintang
+  1–3, dan keterangan bila memecahkan rekor pribadi.
+- Skor tertinggi per mini game tersimpan **per akun** di tabel
+  `minigame_scores` dan ditampilkan sebagai "Rekor: ..." di daftar.
+- Mode bebas **tidak mengubah dunia simulasi**: tidak memulihkan
+  wilayah, tidak memberi hadiah/item/uang, tidak mengurangi stamina,
+  dan tidak menyentuh progres misi.
 
-```bash
-docker compose up --build   # http://localhost:4173
-```
+## Ensiklopedia
 
-Database libSQL file disimpan di volume `kebun-raka-data`
-(`/data/kebun-raka.db` di dalam container), jadi simpanan tidak hilang
-saat container dibuat ulang.
+Dari menu utama atau menu jeda, menu **Ensiklopedia** berisi tiga
+kategori: **Karakter** (22 warga), **Monster** (5 besar + 5 mini), dan
+**Bangunan** (10 toko, Rumah Kakek, 5 Rumah Warga, Rumah Sultan, dan
+bangunan penting lain). Entri awalnya terkunci (siluet + \"???\") dan
+terbuka bertahap:
 
-> Catatan: Dockerfile ini **belum bisa diuji build-nya di VM
-> pengembangan** (Docker tidak terpasang di sana). Silakan laporkan bila
-> `docker compose up --build` gagal di laptop.
+- bicara pertama kali dengan karakter itu, atau karakter itu
+  diceritakan NPC lain dalam percakapan (terbuka sesudah percakapan);
+- bertemu monster itu (masuk bagian luar/dalam wilayahnya);
+- mengunjungi bangunan itu pertama kali (masuk interior, membuka
+  panel tokonya, mengetuk pintunya, atau memasuki map-nya).
+
+Setiap entri yang terbuka memberi hadiah sekali saja: **Rp300 + 10 XP
+Komunikasi** dengan pengumuman toast. Tonggak 10 entri per kategori
+memberi **Rp2.500**; melengkapi satu kategori memberi **Rp10.000** dan
+item kenang-kenangan (Album Kampung / Trofi Penjaga / Peta Emas
+Kampung — Peta Emas membuka ikon bangunan di minimap). Data
+ensiklopedia tersimpan di dalam data simpanan akun itu sendiri (server
+maupun fallback localStorage per akun), jadi tidak tercampur antar
+akun.
+
+## Pasang Turso (gratis) — wajib agar simpanan tersimpan di server
+
+1. Buat akun di https://turso.tech lalu buat database baru
+   (dashboard: *Create Database*, nama bebas, mis. `kebun-raka`).
+2. Ambil dua nilai dari halaman database itu:
+   - **Database URL** (bentuknya `libsql://...`) → `TURSO_DATABASE_URL`
+   - **Auth Token** (*Create Token*) → `TURSO_AUTH_TOKEN`
+3. Di dashboard Vercel: buka proyek ini → *Settings → Environment
+   Variables* → tambahkan kedua variabel itu (untuk Production).
+4. **Redeploy** proyek (Deployments → Redeploy) agar env terbaca.
+
+Jangan menaruh token di kode atau commit; cukup di Environment Variables.
 
 ## Deploy ke Vercel
 
 ```bash
-vercel --prod
+vercel login   # sekali, lewat browser
+vercel --prod  # deploy produksi, menghasilkan URL publik
 ```
 
 `vercel.json` mengarahkan build ke `bun install && bun run build` dengan
 output statis `client/dist`; folder `api/` otomatis menjadi serverless
 functions.
 
-## Pasang Turso (gratis) — wajib agar simpanan tersimpan di server
+## Uji lokal
 
-1. Buat akun di https://turso.tech lalu buat database baru.
-2. Ambil **Database URL** (`libsql://...`) dan **Auth Token**.
-3. Di dashboard Vercel: proyek → *Settings → Environment Variables* →
-   tambahkan `TURSO_DATABASE_URL` dan `TURSO_AUTH_TOKEN` (Production).
-4. **Redeploy** agar env terbaca.
+```bash
+bun install
+bun run build
+# tanpa database: API menjawab 503 dan client memakai fallback localStorage
+bun run serve:local
+# dengan database file lokal (libSQL mendukung file:):
+TURSO_DATABASE_URL=file:/tmp/kebun-raka-test.db bun run serve:local
+```
 
-Jangan menaruh token di kode atau commit; cukup di Environment Variables.
-Selama env belum dipasang, API production menjawab
-`503 database_not_configured` dan client memakai fallback localStorage.
-
-## Cara kerja singkat
-
-- Client memanggil action lewat `POST /api/actions`:
-  - **Akun:** `register`, `login`, `logout`, `me` (password hash PBKDF2,
-    token sesi 30 hari lewat header `Authorization: Bearer <token>`).
-  - **Simpanan per akun:** `listSaves`, `getSave`, `saveGame`,
-    `deleteSave` (slot 1–3 + autosave).
-  - **Mini game mode bebas:** `getMiniGameScores`, `saveMiniGameScore`.
-- Tabel `users`, `sessions`, `game_saves`, `minigame_scores` dibuat
-  otomatis (`CREATE TABLE IF NOT EXISTS`), tanpa migrasi manual.
-- Alur awal: loading screen → Masuk/Buat Akun → **Mode Select**
-  (Mode Cerita, Mini Games Bebas, Ensiklopedia, Pengaturan, Cara Bermain,
-  Keluar Akun) → dunia simulasi. Dari menu jeda, **Kembali ke Menu Utama**
-  meng-autosave lalu melepas dunia dan mendarat lagi di Mode Select.
-- **Mini Games Bebas** tidak mengubah dunia simulasi: tidak memulihkan
-  wilayah, tidak memberi hadiah/uang, tidak mengurangi stamina.
-- **Ensiklopedia** (Karakter 22, Monster 10, Bangunan 21) terbuka
-  bertahap lewat percakapan dan kunjungan; setiap entri baru memberi
-  Rp300 + 10 XP Komunikasi sekali saja.
-
-## Status snapshot (8 Desember 2026)
-
-Commit ini adalah snapshot sampai **Mode Select**. Yang **belum**
-termasuk di sini:
-
-- Hasil **penyambungan mini game 3D baru** (dari `mini-games/`) ke game
-  utama dan **ensiklopedia bertahap lewat bubble topik dialog** —
-  pekerjaan itu masih berjalan di versi artifact dan belum selesai,
-  jadi game utama di repo ini masih memakai mini game panel lama.
-- Env Turso production belum diisi, jadi akun/simpanan live masih
-  fallback localStorage per browser.
+Catatan: ini snapshot versi live saat dibuat (8 Desember 2026). Perubahan
+yang masih dibangun di versi utama — arsitektur map route/teleport, dialog
+baru, minimap, dan perbaikan tabrakan objek — belum termasuk di demo ini.

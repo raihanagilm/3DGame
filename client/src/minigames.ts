@@ -1,6 +1,9 @@
 // Meta mini game boss untuk MODE BEBAS (dari menu Mini Games).
-// Berbeda dari versi misi: mode bebas murni kejar skor (score attack),
-// tidak menyentuh dunia simulasi sama sekali.
+// Mini game 3D BARU sesuai dokumen KONSEP_MINIGAME_DAN_ASET.md, pemetaan
+// mengikuti pertukaran Cyclops/Bat yang disengaja Raihan:
+// Cyclops = Lari Gua 3-Jalur, Bat = Panahan Pemecah Perisai.
+// Mode bebas murni kejar skor bergelombang (kombo x1-x5), tidak menyentuh
+// dunia simulasi sama sekali.
 
 import type { RegionId } from "./saveTypes";
 
@@ -16,38 +19,38 @@ export interface MiniGameMeta {
 export const MINIGAMES: MiniGameMeta[] = [
   {
     region: "rawa",
-    title: "Pecah Gelembung Lendir",
+    title: "Tebas Gelembung & Pantul Inti Gel",
     boss: "Slime · Rawa Lendir",
-    desc: "Pecahkan gelembung sebanyak-banyaknya dalam 60 detik sebelum layar tertutup lendir. Tiap gelembung 10 poin.",
-    starThresholds: [200, 350, 500],
+    desc: "Tebas gelembung lendir dan pantulkan Bola Gel ke Slime Besar. Gelombang tanpa batas, kombo menaikkan pengali skor sampai x5. Senjata: Sabit.",
+    starThresholds: [1200, 3000, 6000],
   },
   {
     region: "tebing",
-    title: "Pukul Titik Retak",
+    title: "Gebuk Kepala Golem (Whack-a-Golem)",
     boss: "Golem · Tebing Batu Karang",
-    desc: "Pukul saat lingkaran tepat menyusut ke titik retak. Pukulan tepat 100 poin, meleset -25 poin. Waktu 60 detik.",
-    starThresholds: [500, 900, 1300],
+    desc: "Gebuk kepala Golem yang muncul dari 6 lubang sebelum ia melempar batu. Hati-hati Bom Magma dan helm obsidian. Senjata: Palu Kakek.",
+    starThresholds: [1500, 3500, 7000],
   },
   {
     region: "gua-mata",
-    title: "Panahan Sasaran",
+    title: "Lari Gua 3-Jalur & Lempar Senjata",
     boss: "Cyclops · Gua Mata Satu",
-    desc: "Bidik sasaran yang bergerak dengan 15 anak panah. Makin dekat ke tengah, makin besar poinnya.",
-    starThresholds: [45, 75, 105],
+    desc: "Lari di 3 jalur gua, lompat dan berguling menghindari rintangan, pungut senjata lempar dan kenai mata Cyclops untuk Critical Hit.",
+    starThresholds: [1500, 3500, 7000],
   },
   {
     region: "gua-sayap",
-    title: "Lari Gua Seribu Sayap",
+    title: "Panahan Pemecah Perisai Titik Lemah",
     boss: "Bat · Gua Seribu Sayap",
-    desc: "Lari sejauh-jauhnya di 3 jalur: lompat melewati batu, tunduk di bawah ranting, kumpulkan bintang. 3 nyawa.",
-    starThresholds: [400, 800, 1200],
+    desc: "Hancurkan titik lemah kubah perisai ultrasonik Bat Besar, lalu hujani panah saat ia terpapar. Senjata: Busur & Anak Panah Kebun.",
+    starThresholds: [1200, 3000, 6000],
   },
   {
     region: "kawah",
-    title: "Siram Bara",
+    title: "Pertahanan Hutan & Duel Jurus Air",
     boss: "Fire · Kawah Tanah Merah",
-    desc: "Padamkan lidah api sebanyak-banyaknya dalam 60 detik sebelum meter panas penuh. Tiap api padam 100 poin.",
-    starThresholds: [600, 1000, 1400],
+    desc: "Jaga 5 rumpun bambu dari bola api Fire Besar dan siram balik dengan Gembor Pusaka. Kalah bila hati habis atau kelima pohon hangus.",
+    starThresholds: [1500, 3500, 7500],
   },
 ];
 

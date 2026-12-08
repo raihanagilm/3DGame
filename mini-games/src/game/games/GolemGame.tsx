@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { RakaPlayerRig } from '../../assets/characters/RakaPlayerRig';
+import { CameraWeapon, FpCamera } from '../FirstPerson';
 import { GolemMonster } from '../../assets/monsters';
 import {
   GrandpaHammer,
@@ -39,16 +39,18 @@ import {
 
 const CFG = gameConfig('golem');
 // 6 lubang: 3 kolom x 2 baris.
+// Grid lubang dimundurkan (coba Raihan: Golem yang muncul terasa
+// terlalu dekat ke kamera orang pertama).
 const HOLES: Array<[number, number]> = [
-  [-1.9, -1.1],
-  [0, -1.3],
-  [1.9, -1.1],
-  [-1.9, 0.55],
-  [0, 0.75],
-  [1.9, 0.55],
+  [-1.6, -2.1],
+  [0, -2.3],
+  [1.6, -2.1],
+  [-1.6, -0.5],
+  [0, -0.3],
+  [1.6, -0.5],
 ];
 
-type OccKind = 'golem' | 'helmetGolem' | 'miniGolem' | 'bomb';
+type OccKind = 'golem' | 'helmetGolem' | 'miniGolem' | 'bomb' | 'star';
 interface Occ {
   hole: number;
   kind: OccKind;
@@ -75,6 +77,8 @@ interface Sim {
   peekHole: number; // lubang fake-out yang mengintip, -1 tidak ada
   peekT: number;
   spawnTimer: number;
+  starTimer: number; // hitung mundur kemunculan Bintang Power-Up
+  goldT: number; // sisa bonus Palu Emas (detik), 0 = tidak aktif
   chargeT: number; // menahan pukulan 0..0.6+
   charging: boolean;
   swingT: number; // -1 diam
@@ -106,6 +110,8 @@ const newSim = (): Sim => ({
   peekHole: -1,
   peekT: 0,
   spawnTimer: 0.7,
+  starTimer: 8,
+  goldT: 0,
   chargeT: 0,
   charging: false,
   swingT: -1,
@@ -142,7 +148,8 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     if (hitRaka(sim.core, sim.t)) {
       sim.hurtT = 0.35;
       sim.hitStreak = 0;
-      sim.core.power = Math.min(sim.core.power, sim.hitStreak * 20);
+      // Power-Up RAMAH (arahan Raihan): bar tidak pernah berkurang
+      // karena terkena/keliru — hanya bertambah dan terpakai oleh Jurus.
       scoreResetStreak(sim.score);
       sim.message = msg;
       sim.messageT = 2.2;
@@ -176,20 +183,35 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     const occ = sim.occ;
     // Selama pusing jurus: gebuk bebas ke lubang Golem pusing.
     if (sim.stunT > 0) {
+      const mult = sim.goldT > 0 ? 2 : 1;
       if (mode === 'cerita') {
-        damageBoss(sim.boss, charged ? 120 : 65);
+        damageBoss(sim.boss, (charged ? 120 : 65) * mult);
         sim.hitFlashT = 0.15;
       } else {
-        scoreSuccess(sim.score, charged ? 90 : 50);
+        scoreSuccess(sim.score, (charged ? 90 : 50) * mult);
         sim.waveHits += 1;
       }
       return;
     }
-    if (!occ || occ.state === 'falling' || occ.emerge < 0.55 || occ.hole !== sim.cursor) {
-      // Pukulan meleset memutus rentetan tepat.
+    const goldArea = sim.goldT > 0;
+    const holeDist = occ
+      ? Math.abs((occ.hole % 3) - (sim.cursor % 3)) + Math.abs(Math.floor(occ.hole / 3) - Math.floor(sim.cursor / 3))
+      : 99;
+    if (!occ || occ.state === 'falling' || occ.emerge < 0.55 || (goldArea ? holeDist > 1 : occ.hole !== sim.cursor)) {
+      // Pukulan meleset hanya memutus rentetan SKOR; progres Power-Up
+      // tidak ikut terhapus (aturan ramah Raihan).
       sim.hitStreak = 0;
-      if (mode === 'cerita') sim.core.power = 0;
       scoreResetStreak(sim.score);
+      return;
+    }
+    if (occ.kind === 'star') {
+      // Bintang Power-Up tergebuk: Palu Emas 10 detik (skor & damage
+      // Bonk x2, area gebuk lebih besar, palu berubah emas bercahaya).
+      // Melewatkannya tanpa penalti apa pun.
+      sim.occ = null;
+      sim.goldT = 10;
+      sim.message = '⭐ Bintang Power-Up! PALU EMAS 10 detik — gebukan x2 dan area lebih besar!';
+      sim.messageT = 2.4;
       return;
     }
     if (occ.kind === 'bomb') {
@@ -214,17 +236,20 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       }
       // Charged Bonk memecahkan helm; pukulan biasa saat helm terangkat juga kena.
     }
-    // Kena Golem.
+    // Kena Golem (pengali Palu Emas x2 untuk damage & skor).
+    const mult = sim.goldT > 0 ? 2 : 1;
     sim.occ = null;
     sim.hitStreak += 1;
+    // Power-Up bertambah tetap +20 per pukulan tepat dan TIDAK pernah
+    // berkurang oleh waktu/meleset/terkena; 100% tersimpan sampai Jurus
+    // dipakai (aturan ramah Raihan, berlaku semua mode).
+    sim.core.power = Math.min(100, sim.core.power + 20);
     if (mode === 'cerita') {
-      damageBoss(sim.boss, charged ? 120 : 65);
+      damageBoss(sim.boss, (charged ? 120 : 65) * mult);
       sim.hitFlashT = 0.15;
-      sim.core.power = Math.min(100, sim.hitStreak * 20); // 5 pukulan tepat beruntun = jurus siap
     } else {
-      scoreSuccess(sim.score, charged ? 90 : 50);
+      scoreSuccess(sim.score, (charged ? 90 : 50) * mult);
       sim.waveHits += 1;
-      sim.core.power = Math.min(100, sim.hitStreak * 20);
     }
   }
 
@@ -301,9 +326,16 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     }
 
     // Siklus penghuni lubang.
+    if (sim.goldT > 0) sim.goldT = Math.max(0, sim.goldT - dt);
     if (!sim.occ && sim.stunT <= 0 && sim.peekT <= 0) {
+      sim.starTimer -= dt;
       sim.spawnTimer -= dt;
-      if (sim.spawnTimer <= 0) {
+      if (sim.starTimer <= 0) {
+        // Bintang Power-Up menyembul beberapa detik di satu lubang.
+        sim.occ = { hole: Math.floor(Math.random() * 6), kind: 'star', t: 0, dur: 3.2, emerge: 0, state: 'rising', helmetLiftT: -1 };
+        sim.starTimer = 9 + Math.random() * 5;
+        sim.spawnTimer = Math.max(sim.spawnTimer, 0.4);
+      } else if (sim.spawnTimer <= 0) {
         spawn();
         sim.spawnTimer = (free ? 0.55 * ws.spawnFactor : 0.55) * (0.8 + Math.random() * 0.5);
       }
@@ -317,11 +349,9 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       } else if (occ.state === 'up') {
         if (occ.helmetLiftT > 0) occ.helmetLiftT -= dt;
         if (occ.t - 0.31 >= occ.dur) {
-          if (occ.kind === 'golem' || occ.kind === 'helmetGolem') {
-            // Dibiarkan nongol penuh: Golem melempar batu ke Raka.
-            sim.rockT = 0;
-            hurt('Golem melempar batu tebing! -1 Hati');
-          }
+          // Dibiarkan nongol penuh: Golem masuk kembali TANPA hukuman.
+          // Pemain tidak kehilangan hati hanya karena lambat memukul
+          // (aturan ramah Raihan); hati hanya berkurang oleh bom/helm.
           occ.state = 'falling';
         }
       } else {
@@ -383,9 +413,11 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       wave: sim.wave,
       elapsed: Math.floor(sim.t),
       message: sim.message,
-      subInfo: free
-        ? `Gebuk ${sim.waveHits}/${sim.waveQuota} Golem untuk naik gelombang • Tahan AKSI = Charged Bonk`
-        : `Bonk 65 HP • Charged Bonk (tahan 0,6 dtk) 120 HP • Mini Golem +30% Power • Jauhi bom!`,
+      subInfo:
+        (sim.goldT > 0 ? `⭐ PALU EMAS ${sim.goldT.toFixed(1)} dtk • ` : '') +
+        (free
+          ? `Gebuk ${sim.waveHits}/${sim.waveQuota} Golem untuk naik gelombang • Tahan di arena = Charged Bonk`
+          : `Bonk 65 HP • Charged Bonk (tahan 0,6 dtk) 120 HP • Mini Golem +30% Power • Jauhi bom!`),
     };
     const json = JSON.stringify(hud);
     if (json !== hudJson.current) {
@@ -398,11 +430,17 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
   const visual = bossVisualState(sim.boss, { hitFlash: sim.hitFlashT > 0, stunned: sim.stunT > 0 });
   const occ = sim.occ;
   const occHolePos = occ ? HOLES[occ.hole] : null;
-  const cursorPos = HOLES[sim.cursor];
-  const rakaState = sim.status === 'lost' || sim.hurtT > 0 ? 'hurt' : sim.swingT >= 0 ? 'hammerSwing' : 'idle';
+  const cursorPos = HOLES[sim.cursor] ?? HOLES[0] ?? [0, 0];
+  const swingP = sim.swingT >= 0 ? sim.swingT / 0.32 : 0;
+  const chargeLv = sim.charging ? Math.min(1, sim.chargeT / 0.6) : 0;
 
   return (
     <group>
+      {/* POV orang pertama: kamera mata sedikit mengikuti kursor lubang. */}
+      <FpCamera
+        getPos={() => [(cursorPos[0] ?? 0) * 0.18, 6.2, 4.2]}
+        getTarget={() => [(cursorPos[0] ?? 0) * 0.3, 0, -1.1]}
+      />
       <CliffBackground phase={sim.phase} />
       {HOLES.map(([x, z], i) => (
         <RockBurrowHole
@@ -436,6 +474,24 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             </group>
           )}
           {occ.kind === 'bomb' && <MagmaBombDecoy position={[occHolePos[0], 0.35, occHolePos[1]]} emergeProgress={occ.emerge} dangerPulse={occ.emerge} phase={sim.phase} />}
+          {occ.kind === 'star' && (
+            <group position={[occHolePos[0], 0.15 + occ.emerge * 0.55, occHolePos[1]]}>
+              {/* Bintang Power-Up emas bercahaya: jelas beda dari bom
+                  (hitam) dan helm (obsidian) — oktahedron emas berputar
+                  dengan halo cahaya. */}
+              <group rotation={[sim.phase * 0.6, sim.phase * 1.4, 0]}>
+                <mesh castShadow>
+                  <octahedronGeometry args={[0.3, 0]} />
+                  <meshStandardMaterial color="#fbbf24" metalness={0.85} roughness={0.2} emissive="#f59e0b" emissiveIntensity={1.1} />
+                </mesh>
+              </group>
+              <mesh scale={1.8}>
+                <sphereGeometry args={[0.3, 14, 12]} />
+                <meshBasicMaterial color="#fde68a" transparent opacity={0.2} depthWrite={false} />
+              </mesh>
+              <pointLight intensity={2.2} distance={2.6} color="#fbbf24" />
+            </group>
+          )}
           {occ.kind === 'miniGolem' && (
             <GolemMonster
               position={[occHolePos[0], 0.02, occHolePos[1]]}
@@ -450,7 +506,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       {/* Golem pusing free combo (Jurus Hantaman Gempa) */}
       {sim.stunT > 0 && (
         <GolemMonster
-          position={[HOLES[sim.stunHole][0], 0.02, HOLES[sim.stunHole][1]]}
+          position={[(HOLES[sim.stunHole] ?? [0, 0])[0], 0.02, (HOLES[sim.stunHole] ?? [0, 0])[1]]}
           phase={sim.phase}
           emergeProgress={1}
           combatState="stunned"
@@ -465,12 +521,16 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           <meshStandardMaterial color="#57534e" roughness={1} />
         </mesh>
       )}
-      <group position={[0, 0, 2.6]}>
-        <RakaPlayerRig actionState={rakaState} actionProgress={sim.swingT >= 0 ? sim.swingT / 0.32 : 0} phase={sim.phase} rotationY={Math.PI} />
-        <group position={[0.3, 0.85, -0.2]}>
-          <GrandpaHammer chargeLevel={sim.charging ? Math.min(1, sim.chargeT / 0.6) : 0} swingProgress={sim.swingT >= 0 ? sim.swingT / 0.32 : 0} />
-        </group>
-      </group>
+      {/* Badan Raka tidak dirender: hanya Palu Kakek + tangan di tepi
+          bawah layar; palu terangkat saat charged dan menghantam ke
+          bawah saat swing. */}
+      <CameraWeapon
+        position={[0.3, -0.34 - swingP * 0.12 + chargeLv * 0.05, -0.68]}
+        rotation={[-0.9 + chargeLv * 0.35 + swingP * 1.5, 0.15, 0.1]}
+        scale={1.05}
+      >
+        <GrandpaHammer chargeLevel={chargeLv} swingProgress={swingP} golden={sim.goldT > 0} />
+      </CameraWeapon>
       {sim.status === 'won' && mode === 'cerita' && (
         <>
           <GolemMonster position={[0, 0.02, -1.3]} phase={sim.phase} combatState="friendly" isFriendly scale={0.92} />

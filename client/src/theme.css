@@ -882,3 +882,150 @@
   .ms-hints { display: none; }
   .ms-illus { height: 140px; min-height: 140px; }
 }
+  /* ---------- Mini game boss 3D (layar penuh, light mode) ---------- */
+  .boss-minigame {
+    position: fixed; inset: 0; z-index: 90;
+    touch-action: none; overscroll-behavior: none;
+    background: #eef2f5; color: #0f172a;
+    --bg: #eef2f5; --surface: #ffffff; --ink: #0f172a;
+    --muted: #475569; --line: #cbd5e1; --accent: #ea580c;
+    font-family: inherit;
+  }
+  .boss-minigame .game-shell {
+    height: 100%; min-height: 0; display: flex; flex-direction: column;
+    background: var(--bg); position: relative;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .boss-minigame .game-canvas {
+    flex: 1; min-height: 0; position: relative;
+    touch-action: none; cursor: crosshair;
+  }
+  .boss-minigame .game-hint {
+    margin: 0; padding: 8px 16px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    font-size: 12.5px; color: var(--muted); font-weight: 600;
+    background: var(--surface); border-top: 1px solid var(--line);
+  }
+  .boss-minigame .btn {
+    font: inherit; font-size: 14px; font-weight: 800; cursor: pointer;
+    background: var(--accent); color: #fff; border: 2px solid #c2410c;
+    border-radius: 8px; padding: 9px 16px; min-height: 42px;
+  }
+  .boss-minigame .btn-small {
+    background: var(--surface); color: var(--ink); border-color: var(--line);
+    padding: 5px 12px; font-size: 12.5px; min-height: 36px;
+  }
+  /* HUD ramping: overlay tipis transparan di atas arena layar penuh.
+     Arena .game-canvas memenuhi seluruh layar; HUD melayang di atasnya
+     dan tidak menangkap sentuhan kecuali tombol jeda kecil. */
+  .boss-minigame .game-shell { position: relative; overflow: hidden; }
+  .boss-minigame .game-canvas { position: absolute; inset: 0; flex: none; }
+  .boss-minigame .game-hint {
+    position: absolute; left: 50%; bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%); z-index: 6; pointer-events: none;
+    margin: 0; padding: 4px 12px; border-radius: 999px; white-space: nowrap;
+    max-width: 96vw; overflow: hidden; text-overflow: ellipsis;
+    font-size: 11px; font-weight: 650; color: #334155;
+    background: rgba(255, 255, 255, .66); border: none;
+    backdrop-filter: blur(3px);
+  }
+  .boss-minigame .hud {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 7;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 0;
+    background: transparent; pointer-events: none;
+    display: flex; align-items: flex-start; gap: 8px;
+  }
+  .boss-minigame .hud-chip {
+    background: rgba(255, 255, 255, .8); border: 1px solid rgba(203, 213, 225, .8);
+    border-radius: 9px; padding: 6px 10px; backdrop-filter: blur(3px);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, .12);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .boss-minigame .hud-chip-main { flex: 0 1 430px; min-width: 0; margin-right: auto; }
+  .boss-minigame .hud-chip-title { font-size: 13.5px; font-weight: 900; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .boss-minigame .hud-chip-sub { font-size: 11px; font-weight: 650; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .boss-minigame .hud-right { display: flex; align-items: flex-start; gap: 8px; }
+  .boss-minigame .hud-chip-status { align-items: flex-end; }
+  .boss-minigame .hud-bar {
+    display: block; height: 7px; background: rgba(226, 232, 240, .9);
+    border-radius: 4px; overflow: hidden; min-width: 120px;
+  }
+  .boss-minigame .hud-bar-fill { display: block; height: 100%; background: #16a34a; transition: width .15s ease; }
+  .boss-minigame .hud-bar-fill.enraged { background: #dc2626; }
+  .boss-minigame .hud-bar-fill.score { background: #f97316; }
+  .boss-minigame .hud-bar-fill.power { background: #0284c7; }
+  .boss-minigame .hud-bar.power { height: 6px; min-width: 86px; }
+  .boss-minigame .hud-hearts { display: flex; gap: 2px; }
+  .boss-minigame .hud-hearts svg { width: 15px; height: 14px; }
+  .boss-minigame .hud-pause {
+    pointer-events: auto; flex: none;
+    width: 34px; height: 34px; border-radius: 9px; cursor: pointer;
+    background: rgba(255, 255, 255, .8); border: 1px solid rgba(203, 213, 225, .9);
+    color: #0f172a; font-size: 12px; font-weight: 900; line-height: 1;
+    backdrop-filter: blur(3px); box-shadow: 0 2px 10px rgba(15, 23, 42, .12);
+  }
+  .boss-minigame .hud-message {
+    position: absolute; top: calc(64px + env(safe-area-inset-top, 0px)); left: 50%;
+    transform: translateX(-50%); z-index: 7; pointer-events: none;
+    max-width: min(92vw, 560px); text-align: center;
+    background: rgba(255, 247, 237, .92); border: 1px solid #fdba74;
+    border-radius: 999px; padding: 6px 16px;
+    font-size: 13px; font-weight: 750; color: #7c2d12;
+    animation: hud-msg-fade 2.6s ease forwards;
+  }
+  @keyframes hud-msg-fade {
+    0% { opacity: 0; transform: translate(-50%, -4px); }
+    8% { opacity: 1; transform: translate(-50%, 0); }
+    78% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .boss-minigame .hud-message { animation: none; }
+  }
+  .boss-minigame .star-row { display: inline-flex; gap: 1px; vertical-align: middle; }
+  .boss-minigame .end-overlay {
+    position: fixed; inset: 0; z-index: 50; display: flex;
+    align-items: center; justify-content: center;
+    background: rgba(248,250,252,.85); padding: 20px;
+  }
+  .boss-minigame .end-overlay.dim { background: rgba(15,23,42,.55); }
+  .boss-minigame .end-card {
+    background: var(--surface); border: 2px solid #0f172a; border-radius: 12px;
+    padding: 24px 26px; max-width: 520px; width: 100%; text-align: center;
+    box-shadow: 0 18px 50px rgba(15,23,42,.25);
+    max-height: calc(100dvh - 40px); overflow-y: auto;
+  }
+  .boss-minigame .end-card h2 { margin: 0 0 8px; font-size: 24px; font-weight: 900; }
+  .boss-minigame .end-sub { margin: 0 0 14px; color: var(--muted); font-size: 14px; line-height: 1.55; font-weight: 600; }
+  .boss-minigame .end-score { font-size: 46px; font-weight: 900; color: #ea580c; line-height: 1.1; }
+  .boss-minigame .end-record { font-weight: 800; margin: 10px 0 0; }
+  .boss-minigame .end-stats { display: flex; justify-content: center; gap: 28px; margin: 16px 0 4px; flex-wrap: wrap; }
+  .boss-minigame .end-stats div { text-align: center; }
+  .boss-minigame .end-stats dt { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .boss-minigame .end-stats dd { margin: 3px 0 0; font-size: 19px; font-weight: 900; }
+  .boss-minigame .end-actions { display: flex; gap: 10px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
+
+/* ---------- Modal paling atas (portal) & menu tersuspensi ----------
+   Perbaikan bug Mini Games: .overlay biasa (z-45) kalah dari
+   .front-screen Mode Select (z-60), sehingga dialog yang dirender
+   sebagai sibling menu tidak ter-paint dan kliknya tertangkap canvas
+   menu. Modal yang dirender lewat portal ke <body> memakai kelas ini:
+   lapisan tertinggi, backdrop menangkap semua klik. */
+.overlay.modal-top {
+  z-index: 200;
+  background: rgba(10, 18, 12, .62);
+}
+.overlay.modal-top .panel { outline: none; }
+.front-screen.suspended { pointer-events: none !important; }
+.front-screen.suspended canvas { pointer-events: none !important; }
+
+/* ---------- Bubble topik "Tentang …" di dialog ---------- */
+.topic-btns { display: contents; }
+.dialog-choices .topic-btn {
+  background: rgba(38, 52, 34, .92);
+  border: 2px solid rgba(183, 226, 107, .65);
+  color: #eef7dc;
+}
+
+/* Ensiklopedia bertahap: potongan yang belum terbuka dikaburkan. */
+.enc-partial-note { font-size: 12.5px; font-weight: 700; color: #ffe9a8; margin-top: 6px; }
+.enc-field.locked { opacity: .45; }

@@ -22,7 +22,7 @@ export const CaveStalactite: React.FC<CaveStalactiteProps> = ({
 }) => {
   const pos = position ?? ([laneIndex * 1.1, 0, 0] as [number, number, number]);
   const len = 1.05;
-  const ceilY = 2.3;
+  const ceilY = 2.85;
   const topY = ceilY - dropProgress * (ceilY - len / 2 - 0.1);
   return (
     <group position={pos}>

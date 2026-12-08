@@ -28,7 +28,9 @@ export const SlimeBubble: React.FC<SlimeBubbleProps> = ({
   phase = 0,
 }) => {
   if (popProgress >= 1) return null;
-  const baseR = variant === 'mother' ? 0.52 : 0.3;
+  // Ukuran diperkecil dari coba langsung Raihan: gelembung lama terlalu
+  // besar/lebar sehingga sisi arena tertutup dan susah menghindar.
+  const baseR = variant === 'mother' ? 0.36 : 0.21;
   const wobble = 1 + Math.sin(phase * 5) * 0.04;
   const r = baseR * Math.max(0.05, growth) * (1 - popProgress * 0.55) * wobble;
   const c = COLORS[variant];

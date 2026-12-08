@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { RakaPlayerRig } from '../../assets/characters/RakaPlayerRig';
+import { CameraWeapon, FpCamera } from '../FirstPerson';
+import { ARROW_PLANE_Z, BAT_POS, DOME_R, batAimFromPointer, batAimStep, batFindHits, batNodePos } from './batLogic';
 import { BatMonster } from '../../assets/monsters';
 import { ArrowProjectile, CaveArcheryStage, GardenBow, ShieldWeakNode, UltrasonicShieldDome } from '../../assets/minigames/bat';
 import { RambutanTree } from '../../assets/resources';
@@ -30,8 +31,6 @@ import {
 } from '../engine';
 
 const CFG = gameConfig('bat');
-const BAT_POS: [number, number, number] = [0, 1.55, -1.3];
-const DOME_R = 1.15;
 const QUICK_DMG = 40;
 const CHARGED_DMG = 75;
 const TRIPLE_BURST = 150;
@@ -77,6 +76,8 @@ interface Sim {
   cycleMisses: number;
   aimX: number;
   aimY: number;
+  lastNx: number;
+  lastNy: number;
   drawing: boolean;
   drawT: number;
   arrows: Arrow[];
@@ -97,7 +98,7 @@ function makeNodes(count: number, withFake: boolean, idStart: number): Node[] {
     nodes.push({
       id: idStart + i,
       angle: (i / count) * Math.PI * 2,
-      elev: [-0.35, 0.25, 0.55, -0.1, 0.4][i % 5],
+      elev: [-0.35, 0.25, 0.55, -0.1, 0.4][i % 5] ?? 0,
       fake: false,
       broken: false,
     });
@@ -124,6 +125,8 @@ const newSim = (): Sim => ({
   cycleMisses: 0,
   aimX: 0,
   aimY: 1.55,
+  lastNx: 0,
+  lastNy: 0,
   drawing: false,
   drawT: 0,
   arrows: [],
@@ -158,12 +161,7 @@ export const BatGame: React.FC<GameSceneProps> = ({ mode, paused, input, recover
 
   function nodePos(n: Node): [number, number, number] {
     const enraged = mode === 'bebas' ? sim.wave >= 3 : isEnraged(sim.boss);
-    const ang = n.angle + (enraged ? sim.orbit : sim.orbit * 0.25);
-    return [
-      BAT_POS[0] + Math.cos(ang) * DOME_R * 0.92,
-      BAT_POS[1] + n.elev * DOME_R,
-      BAT_POS[2] + Math.sin(ang) * DOME_R * 0.45 + 0.55,
-    ];
+    return batNodePos(n, sim.orbit, enraged);
   }
 
   function hurt(msg: string) {
@@ -181,8 +179,8 @@ export const BatGame: React.FC<GameSceneProps> = ({ mode, paused, input, recover
     sim.tripleReady = false;
     sim.arrows.push({
       id: sim.nextId++,
-      from: [0, 0.95, 2.5],
-      to: [sim.aimX, sim.aimY, BAT_POS[2] + 0.55],
+      from: [-0.3, 0.85, 2.3],
+      to: [sim.aimX, sim.aimY, ARROW_PLANE_Z],
       t: 0,
       dur: charged ? 0.14 : 0.2,
       charged,
@@ -208,11 +206,10 @@ export const BatGame: React.FC<GameSceneProps> = ({ mode, paused, input, recover
     }
     if (sim.shieldUp) {
       // Cari titik lemah terdekat dari titik bidik (triple: hingga 3 node).
-      const candidates = sim.nodes
-        .filter((n) => !n.broken)
-        .map((n) => ({ n, d: Math.hypot(...nodePos(n).map((v, i) => v - target[i])) }))
-        .sort((x, y) => x.d - y.d);
-      const hits = a.triple ? candidates.filter((c) => c.d < 0.85).slice(0, 3) : candidates.filter((c) => c.d < 0.34).slice(0, 1);
+      // Uji 2D pada bidang kubah — lihat batLogic.ts untuk riwayat bug-nya.
+      const enragedNow = mode === 'bebas' ? sim.wave >= 3 : isEnraged(sim.boss);
+      const hits = batFindHits(sim.nodes, { x: target[0], y: target[1] }, sim.orbit, enragedNow, a.triple)
+        .map((n) => ({ n }));
       if (hits.length === 0) {
         sim.cycleMisses += 1;
         scoreResetStreak(sim.score);
@@ -297,15 +294,23 @@ export const BatGame: React.FC<GameSceneProps> = ({ mode, paused, input, recover
     sim.orbit += dt * (enraged ? 0.85 : 0.3);
     if (sim.shatterT >= 0 && sim.shatterT < 1) sim.shatterT = Math.min(1, sim.shatterT + dt * 1.8);
 
-    // Bidik: penunjuk menggerakkan titik bidik; keyboard menggeser halus.
+    // Bidik: seret penunjuk di arena menggerakkan titik bidik;
+    // keyboard menggeser halus. Keduanya lewat helper batAim*.
     const p = input.current.pointer;
-    sim.aimX = Math.max(-2.6, Math.min(2.6, p.nx * 2.7));
-    sim.aimY = Math.max(0.15, Math.min(2.9, 1.55 - p.ny * 1.55));
+    // Bidik mengikuti penunjuk HANYA saat penunjuk benar-benar bergerak;
+    // tanpa ini bidikan keyboard selalu tertimpa posisi penunjuk diam
+    // di tengah (0,0) — separuh penyebab "titik bidik diam di tengah".
+    if (p.nx !== sim.lastNx || p.ny !== sim.lastNy) {
+      const aimP = batAimFromPointer(p.nx, p.ny);
+      sim.aimX = aimP.x;
+      sim.aimY = aimP.y;
+      sim.lastNx = p.nx;
+      sim.lastNy = p.ny;
+    }
     const keys = input.current.keys;
-    if (keys.has('ArrowLeft')) sim.aimX = Math.max(-2.6, sim.aimX - 2.2 * dt);
-    if (keys.has('ArrowRight')) sim.aimX = Math.min(2.6, sim.aimX + 2.2 * dt);
-    if (keys.has('ArrowUp')) sim.aimY = Math.min(2.9, sim.aimY + 2.2 * dt);
-    if (keys.has('ArrowDown')) sim.aimY = Math.max(0.15, sim.aimY - 2.2 * dt);
+    const aimK = batAimStep({ x: sim.aimX, y: sim.aimY }, keys, dt);
+    sim.aimX = aimK.x;
+    sim.aimY = aimK.y;
 
     // Tarik busur: tahan J / penunjuk; lepas untuk menembak.
     drainEvents(input.current, ['PointerDown', 'PointerUp', 'KeyJ']);
@@ -384,7 +389,6 @@ export const BatGame: React.FC<GameSceneProps> = ({ mode, paused, input, recover
   }
 
   function pushHud() {
-    const free = mode === 'bebas';
     const realNodes = sim.nodes.filter((n) => !n.fake);
     const broken = realNodes.filter((n) => n.broken).length;
     const hud: HudData = {
@@ -403,7 +407,7 @@ export const BatGame: React.FC<GameSceneProps> = ({ mode, paused, input, recover
       elapsed: Math.floor(sim.t),
       message: sim.message,
       subInfo: sim.shieldUp
-        ? `Titik lemah pecah ${broken}/${realNodes.length} • Tahan AKSI 0,6 dtk = Tarikan Penuh (${CHARGED_DMG} HP)`
+        ? `Titik lemah pecah ${broken}/${realNodes.length} • Tahan di arena 0,6 dtk = Tarikan Penuh (${CHARGED_DMG} HP)`
         : `PERISAI PECAH — panah tubuh Bat! ${Math.max(0, sim.exposedT).toFixed(1)} dtk • Cepat ${QUICK_DMG} / Penuh ${CHARGED_DMG} HP`,
     };
     const json = JSON.stringify(hud);
@@ -420,10 +424,11 @@ export const BatGame: React.FC<GameSceneProps> = ({ mode, paused, input, recover
   });
   const realNodes = sim.nodes.filter((n) => !n.fake);
   const integrity = realNodes.length ? (realNodes.length - realNodes.filter((n) => n.broken).length) / realNodes.length : 0;
-  const rakaState = sim.status === 'lost' || sim.hurtT > 0 ? 'hurt' : sim.drawing || sim.tripleReady ? 'bowAim' : 'idle';
 
   return (
     <group>
+      {/* POV orang pertama: kamera setinggi mata menghadap kubah Bat. */}
+      <FpCamera getPos={() => [0, 1.5, 3.4]} getTarget={() => [0, 1.35, BAT_POS[2]]} />
       <CaveArcheryStage phase={sim.phase} />
       <BatMonster
         position={BAT_POS}
@@ -470,12 +475,15 @@ export const BatGame: React.FC<GameSceneProps> = ({ mode, paused, input, recover
           <meshBasicMaterial color="#dc2626" depthWrite={false} />
         </mesh>
       </group>
-      <group position={[0, 0.1, 2.5]}>
-        <RakaPlayerRig actionState={rakaState} phase={sim.phase} rotationY={Math.PI} />
-        <group position={[-0.35, 0.85, -0.25]} rotation={[0.5, Math.PI, 0]}>
-          <GardenBow drawTension={sim.drawing ? Math.min(1, sim.drawT / 0.6) : sim.tripleReady ? 1 : 0} />
-        </group>
-      </group>
+      {/* Badan Raka tidak dirender: hanya busur + tangan di tepi bawah
+          kiri layar (ruang kamera), menarik sesuai drawT. */}
+      <CameraWeapon
+        position={[-0.34, -0.32, -0.65]}
+        rotation={[0.5, Math.PI, 0]}
+        scale={1.5}
+      >
+        <GardenBow drawTension={sim.drawing ? Math.min(1, sim.drawT / 0.6) : sim.tripleReady ? 1 : 0} />
+      </CameraWeapon>
       {sim.status === 'won' && mode === 'cerita' && (
         <group position={[2.9, 0, 1.6]} scale={0.7}>
           <RambutanTree healthStage={recoveredCount} phase={sim.phase} />

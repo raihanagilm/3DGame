@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { FpCamera } from '../FirstPerson';
 import { RakaPlayerRig } from '../../assets/characters/RakaPlayerRig';
 import { CyclopsMonster } from '../../assets/monsters';
 import { CaveStalactite, CyclopsEyeLaser, LaneBoulder, ThrowableWeapon } from '../../assets/minigames/cyclops';
@@ -32,7 +33,7 @@ import {
 
 const CFG = gameConfig('cyclops');
 const RAKA_Z = 2.2;
-const BOSS_Z = -7;
+const BOSS_Z = -13.5; // ujung koridor: boss tampil utuh di tengah bingkai
 const WEAPONS: ThrowableWeaponType[] = ['spear', 'axe', 'crystal'];
 
 type ObKind = 'boulder' | 'stalactite' | 'falling' | 'weapon' | 'crystal';
@@ -73,6 +74,7 @@ interface Sim {
   obs: Ob[];
   projs: Proj[];
   spawnTimer: number;
+  rowCount: number;
   nextId: number;
   ammo: number;
   autoThrowT: number;
@@ -111,7 +113,8 @@ const newSim = (): Sim => ({
   scroll: 0,
   obs: [],
   projs: [],
-  spawnTimer: 1.2,
+  spawnTimer: 2,
+  rowCount: 0,
   nextId: 1,
   ammo: 0,
   autoThrowT: 0,
@@ -181,7 +184,7 @@ export const CyclopsGame: React.FC<GameSceneProps> = ({ mode, paused, input, rec
     if (drainEvents(input.current, ['ArrowRight', 'KeyD'])) sim.lane = Math.min(1, sim.lane + 1) as LaneIndex;
     if (drainEvents(input.current, ['ArrowUp', 'KeyW']) && sim.jumpT < 0 && sim.rollT < 0) sim.jumpT = 0;
     if (drainEvents(input.current, ['ArrowDown', 'KeyS']) && sim.rollT < 0 && sim.jumpT < 0) sim.rollT = 0;
-    if (drainEvents(input.current, ['KeyJ', 'PointerDown'])) {
+    if (drainEvents(input.current, ['KeyJ', 'Tap'])) {
       if (sim.ammo > 0) {
         sim.ammo -= 1;
         throwWeapon(false);
@@ -211,25 +214,48 @@ export const CyclopsGame: React.FC<GameSceneProps> = ({ mode, paused, input, rec
     }
     sim.bossX += (sim.bossLane * 1.1 - sim.bossX) * Math.min(1, dt * 3.2);
 
-    // Spawn rintangan & item.
-    sim.spawnTimer -= dt;
+    // Spawn per BARIS pada kisi 3 jalur (rapi & terbaca): jarak antar
+    // baris tetap diukur dari jarak tempuh, semua isi baris sejajar di
+    // z yang sama, kristal/amunisi membentuk garis lurus di tengah
+    // jalur pada ketinggian konsisten. Pola berputar teratur:
+    // rintangan tunggal -> pasangan (satu jalur selalu bebas) ->
+    // amunisi -> garis kristal -> rintangan tunggal -> pasangan.
+    sim.spawnTimer -= speed * dt;
     if (sim.spawnTimer <= 0) {
-      sim.spawnTimer = (free ? 1.15 * ws.spawnFactor : 1.15) * (0.85 + Math.random() * 0.3);
-      const r = Math.random();
-      let kind: ObKind = 'boulder';
-      if (r < 0.3) kind = 'weapon';
-      else if (r < 0.55) kind = 'boulder';
-      else if (r < 0.8) kind = 'stalactite';
-      else kind = sim.specialT > 0 ? 'boulder' : 'crystal';
-      sim.obs.push({
-        id: sim.nextId++,
-        kind,
-        lane: randLane(),
-        z: -18,
-        weapon: WEAPONS[Math.floor(Math.random() * WEAPONS.length)],
-        born: sim.t,
-        resolved: false,
-      });
+      sim.spawnTimer += 5.4 * (free ? ws.spawnFactor : 1);
+      const rowKind = sim.rowCount % 6;
+      sim.rowCount += 1;
+      const z0 = -21;
+      const push = (kind: ObKind, lane: LaneIndex, dz = 0) => {
+        sim.obs.push({
+          id: sim.nextId++,
+          kind,
+          lane,
+          z: z0 + dz,
+          weapon: WEAPONS[Math.floor(Math.random() * WEAPONS.length)] ?? 'spear',
+          born: sim.t,
+          resolved: false,
+        });
+      };
+      if (rowKind === 2) {
+        push('weapon', randLane());
+      } else if (rowKind === 3) {
+        const lane = randLane();
+        // Garis kristal lurus sejajar jalur: 3 kristal berurutan.
+        push('crystal', lane, 0);
+        push('crystal', lane, -1.35);
+        push('crystal', lane, -2.7);
+      } else if (rowKind === 1 || rowKind === 5) {
+        // Pasangan: dua jalur terisi, satu jalur selalu bebas dilewati.
+        const freeLane = randLane();
+        const kinds: ObKind[] = rowKind === 1 ? ['boulder', 'stalactite'] : ['stalactite', 'boulder'];
+        let ki = 0;
+        ([-1, 0, 1] as LaneIndex[]).forEach((l) => {
+          if (l !== freeLane) push(kinds[ki++] ?? 'boulder', l);
+        });
+      } else {
+        push(Math.random() < 0.5 ? 'boulder' : 'stalactite', randLane());
+      }
     }
 
     // Gerak & tabrakan rintangan.
@@ -239,7 +265,7 @@ export const CyclopsGame: React.FC<GameSceneProps> = ({ mode, paused, input, rec
         ob.resolved = true;
         if (ob.kind === 'weapon') {
           sim.ammo = Math.min(3, sim.ammo + 1);
-          sim.message = 'Senjata terambil! Tekan AKSI untuk melempar.';
+          sim.message = 'Senjata terambil! Ketuk arena untuk melempar.';
           sim.messageT = 1.4;
         } else if (ob.kind === 'crystal') {
           sim.crystals += 1;
@@ -412,28 +438,18 @@ export const CyclopsGame: React.FC<GameSceneProps> = ({ mode, paused, input, rec
     hitFlash: sim.hitFlashT > 0,
     attacking: sim.laserState !== 'idle',
   });
-  const rakaState =
-    sim.status === 'lost' || sim.hurtT > 0
-      ? 'hurt'
-      : sim.rollT >= 0
-        ? 'roll'
-        : sim.jumpT >= 0
-          ? 'jump'
-          : sim.throwT >= 0
-            ? 'throw'
-            : 'run';
   const scrollOffset = sim.scroll % 6;
 
   return (
     <group>
       <group position={[0, 0, scrollOffset]}>
-        <CaveCorridorBackground phase={sim.phase} segmentCount={6} />
+        <CaveCorridorBackground phase={sim.phase} segmentCount={7} />
       </group>
       {/* Boss mengawal di depan lintasan */}
       <CyclopsMonster
         position={[sim.bossX, 0, BOSS_Z]}
         phase={sim.phase}
-        scale={1.45}
+        scale={1.28}
         combatState={free ? (sim.laserState !== 'idle' ? 'attack' : 'idle') : visual}
         enrageIntensity={free ? (sim.wave >= 3 ? 0.8 : 0) : enrageIntensity(sim.boss)}
         isFriendly={sim.status === 'won'}
@@ -441,7 +457,7 @@ export const CyclopsGame: React.FC<GameSceneProps> = ({ mode, paused, input, rec
       <CyclopsEyeLaser
         laneIndex={sim.laserLane}
         origin={[sim.bossX, 1.55, BOSS_Z]}
-        length={9.6}
+        length={15.2}
         laserCharge={sim.laserState === 'charge' ? 1 - Math.max(0, sim.laserT) / 1.2 : 0}
         laserActive={sim.laserState === 'active'}
         phase={sim.phase}
@@ -464,9 +480,31 @@ export const CyclopsGame: React.FC<GameSceneProps> = ({ mode, paused, input, rec
           phase={sim.phase}
         />
       ))}
+      {/* PENGECUALIAN Cyclops (arahan Raihan): POV ORANG KETIGA — Raka
+          kelihatan sebadan berlari dari belakang-atas; kamera mengikuti
+          jalurnya dari belakang, naik saat lompat, turun saat guling. */}
+      <FpCamera
+        follow={14}
+        getPos={() => [
+          sim.laneX * 0.75,
+          2.7 + (sim.jumpT >= 0 ? Math.sin(Math.min(1, sim.jumpT) * Math.PI) * 0.3 : 0) - (sim.rollT >= 0 ? 0.35 : 0),
+          RAKA_Z + 3.6,
+        ]}
+        getTarget={() => [sim.laneX * 0.85, 0.95, -6]}
+      />
       <group position={[sim.laneX, 0, RAKA_Z]}>
         <RakaPlayerRig
-          actionState={rakaState}
+          actionState={
+            sim.status === 'lost' || sim.hurtT > 0
+              ? 'hurt'
+              : sim.rollT >= 0
+                ? 'roll'
+                : sim.jumpT >= 0
+                  ? 'jump'
+                  : sim.throwT >= 0
+                    ? 'throw'
+                    : 'run'
+          }
           actionProgress={sim.jumpT >= 0 ? sim.jumpT : sim.rollT >= 0 ? sim.rollT : sim.throwT >= 0 ? sim.throwT : 0}
           phase={sim.phase}
           rotationY={Math.PI}

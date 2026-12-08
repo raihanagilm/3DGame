@@ -4,7 +4,7 @@
 // snapshot/restore for database saves. DOM HUD lives in App.tsx.
 import * as THREE from "three";
 import { SHOP_COMMERCE } from "./shops";
-import { ENCYCLOPEDIA_INDEX, ENCYCLOPEDIA_TOTALS, ENC_NPC_DIRECT, ENC_KNOCK_BUILDING, ENC_MENTIONS, ENC_MAP_UNLOCKS, ENC_SHOP_UNLOCKS, ENC_UNLOCK_REWARD, ENC_MILESTONE_COUNT, ENC_MILESTONE_REWARD, ENC_COMPLETE_REWARD, ENC_SOUVENIR } from "./encyclopedia";
+import { ENCYCLOPEDIA_INDEX, ENCYCLOPEDIA_TOTALS, ENC_NPC_DIRECT, ENC_KNOCK_BUILDING, ENC_MENTIONS, ENC_MAP_UNLOCKS, ENC_SHOP_UNLOCKS, ENC_MILESTONE_COUNT, ENC_MILESTONE_REWARD, ENC_COMPLETE_REWARD, ENC_SOUVENIR, ENC_PIECE_REWARD, ENC_TOPICS, encEntryById, encPiecesOf } from "./encyclopedia";
 import { assetBridge, ASSET_FLOWER_BEDS, BACKGROUND_TREES, TAMAN_BENCHES } from "./assetBridge";
 import { mountOriginalAssets } from "./OriginalAssets";
 
@@ -32,7 +32,7 @@ export function initGame(opts) {
     quests: {}, dialogSeen: {}, hairColor: 0,
     firstHarvestDone: false, compostAvailable: true,
     flowerPicked: [false, false], fertilizerMode: false, animals: [], regions: {}, weapon: null,
-    encyclopedia: { unlocked: [], milestones: [] },
+    encyclopedia: { unlocked: [], milestones: [], pieces: {} },
     skillsXp: { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 }
   };
   var ITEM_NAMES = {
@@ -87,46 +87,67 @@ export function initGame(opts) {
     }
     return false;
   }
-  /* ================= Ensiklopedia =================
-     Membuka entri memberi hadiah sekali saja: Rp300 + 10 XP
-     Komunikasi. Tonggak 10 entri per kategori Rp2.500; kategori
-     lengkap Rp10.000 + item kenang-kenangan. Keadaan tersimpan di
-     state.encyclopedia (ikut data simpanan akun). */
+  /* ================= Ensiklopedia (bertahap) =================
+     Info entri terbuka SEDIKIT DEMI SEDIKIT: tiap bubble topik
+     "Tentang …" di dialog karakter (dan tiap kunjungan langsung)
+     membuka SATU potongan info berikutnya, hadiah Rp75 + 3 XP
+     Komunikasi per potongan. Entri masuk `unlocked` hanya sesudah
+     terbuka penuh; tonggak dihitung dari entri yang terbuka penuh:
+     10 entri per kategori Rp2.500; kategori lengkap Rp10.000 +
+     item kenang-kenangan. Keadaan tersimpan di state.encyclopedia
+     (ikut data simpanan akun; akun terisolasi per pengguna). */
+  function ensureEnc() {
+    if (!state.encyclopedia) state.encyclopedia = { unlocked: [], milestones: [], pieces: {} };
+    if (!state.encyclopedia.pieces) state.encyclopedia.pieces = {};
+    return state.encyclopedia;
+  }
   function unlockEncEntry(id) {
-    var meta = ENCYCLOPEDIA_INDEX[id];
-    if (!meta) return;
-    if (!state.encyclopedia) state.encyclopedia = { unlocked: [], milestones: [] };
-    if (state.encyclopedia.unlocked.indexOf(id) >= 0) return;
-    state.encyclopedia.unlocked.push(id);
-    state.money += ENC_UNLOCK_REWARD.money;
-    if (!state.skillsXp) state.skillsXp = { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 };
-    state.skillsXp.komunikasi = (state.skillsXp.komunikasi || 0) + ENC_UNLOCK_REWARD.xpKomunikasi;
-    toast('📖 Ensiklopedia: entri baru terbuka — ' + meta.name + '! Hadiah Rp' + ENC_UNLOCK_REWARD.money + ' + ' + ENC_UNLOCK_REWARD.xpKomunikasi + ' XP Komunikasi.', 4600);
-    var count = 0;
-    state.encyclopedia.unlocked.forEach(function (u) {
-      var m = ENCYCLOPEDIA_INDEX[u];
-      if (m && m.cat === meta.cat) count++;
-    });
-    var total = ENCYCLOPEDIA_TOTALS[meta.cat];
-    var catLabel = { karakter: 'Karakter', monster: 'Monster', bangunan: 'Bangunan' }[meta.cat];
-    if (count === ENC_MILESTONE_COUNT && state.encyclopedia.milestones.indexOf(meta.cat + ':10') < 0) {
-      state.encyclopedia.milestones.push(meta.cat + ':10');
-      state.money += ENC_MILESTONE_REWARD;
-      setTimeout(function () {
-        toast('🏅 Tonggak Ensiklopedia: ' + ENC_MILESTONE_COUNT + ' entri ' + catLabel + ' terkumpul! Bonus Rp' + ENC_MILESTONE_REWARD.toLocaleString('id-ID') + '.', 4600);
-      }, 900);
+    var entry = encEntryById(id);
+    if (!entry) return null;
+    var enc = ensureEnc();
+    var before = encPiecesOf(enc, entry);
+    if (before >= entry.fields.length) return null;
+    var after = before + 1;
+    if (after >= entry.fields.length) {
+      if (enc.unlocked.indexOf(id) < 0) enc.unlocked.push(id);
+      delete enc.pieces[id];
+    } else {
+      enc.pieces[id] = after;
     }
-    if (count >= total && state.encyclopedia.milestones.indexOf(meta.cat + ':lengkap') < 0) {
-      state.encyclopedia.milestones.push(meta.cat + ':lengkap');
-      state.money += ENC_COMPLETE_REWARD;
-      var souvenir = ENC_SOUVENIR[meta.cat];
-      addItem(souvenir, 1);
-      setTimeout(function () {
-        toast('🏆 Kategori ' + catLabel + ' LENGKAP! Bonus Rp' + ENC_COMPLETE_REWARD.toLocaleString('id-ID') + ' + ' + (ITEM_NAMES[souvenir] || souvenir) + ' masuk tas.', 5200);
-      }, 1800);
+    state.money += ENC_PIECE_REWARD.money;
+    if (!state.skillsXp) state.skillsXp = { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 };
+    state.skillsXp.komunikasi = (state.skillsXp.komunikasi || 0) + ENC_PIECE_REWARD.xpKomunikasi;
+    var f = entry.fields[after - 1];
+    toast('📖 Ensiklopedia: ' + entry.name + ' (' + after + '/' + entry.fields.length + ') — ' + f.label + ': ' + f.value + ' · Hadiah Rp' + ENC_PIECE_REWARD.money, 4200);
+    if (after >= entry.fields.length) {
+      var meta = ENCYCLOPEDIA_INDEX[id];
+      var count = 0;
+      enc.unlocked.forEach(function (u) {
+        var m = ENCYCLOPEDIA_INDEX[u];
+        if (m && m.cat === meta.cat) count++;
+      });
+      var total = ENCYCLOPEDIA_TOTALS[meta.cat];
+      var catLabel = { karakter: 'Karakter', monster: 'Monster', bangunan: 'Bangunan' }[meta.cat];
+      if (count === ENC_MILESTONE_COUNT && enc.milestones.indexOf(meta.cat + ':10') < 0) {
+        enc.milestones.push(meta.cat + ':10');
+        state.money += ENC_MILESTONE_REWARD;
+        setTimeout(function () {
+          toast('🏅 Tonggak Ensiklopedia: ' + ENC_MILESTONE_COUNT + ' entri ' + catLabel + ' terkumpul! Bonus Rp' + ENC_MILESTONE_REWARD.toLocaleString('id-ID') + '.', 4600);
+        }, 900);
+      }
+      if (count >= total && enc.milestones.indexOf(meta.cat + ':lengkap') < 0) {
+        enc.milestones.push(meta.cat + ':lengkap');
+        state.money += ENC_COMPLETE_REWARD;
+        var souvenir = ENC_SOUVENIR[meta.cat];
+        addItem(souvenir, 1);
+        setTimeout(function () {
+          toast('🏆 Kategori ' + catLabel + ' LENGKAP! Bonus Rp' + ENC_COMPLETE_REWARD.toLocaleString('id-ID') + ' + ' + (ITEM_NAMES[souvenir] || souvenir) + ' masuk tas.', 5200);
+        }, 1800);
+      }
     }
     updateHUD();
     emitState();
+    return f.label + ': ' + f.value;
   }
   function encyclopediaOnEnterMap(mapId) {
     var list = ENC_MAP_UNLOCKS[mapId];
@@ -4685,6 +4706,43 @@ export function initGame(opts) {
   var questAcceptBtn = document.getElementById('quest-accept-btn');
   var buyBtn = document.getElementById('buy-btn-1');
   var sellBtn = document.getElementById('buy-btn-2');
+  /* Bubble topik "Tentang …": satu pilihan per entri yang diceritakan
+     karakter ini. Menekannya membuka satu potongan info berikutnya dan
+     karakter membacakannya; bubble hilang setelah entrinya terbuka penuh. */
+  function npcTopicEntries(npc) {
+    if (!npc || ALL_NPC_IDS.indexOf(npc.id) < 0) return [];
+    return (ENC_TOPICS[npc.id] || [])
+      .map(function (id) { return encEntryById(id); })
+      .filter(function (e) { return !!e; });
+  }
+  function renderTopicButtons() {
+    var box = document.getElementById('topic-btns');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!currentNpc) return;
+    npcTopicEntries(currentNpc).forEach(function (entry) {
+      var pieces = encPiecesOf(ensureEnc(), entry);
+      if (pieces >= entry.fields.length) return;
+      var btn = document.createElement('button');
+      btn.className = 'buy-btn topic-btn';
+      btn.textContent = 'Tentang ' + entry.name +
+        (pieces > 0 ? ' (' + pieces + '/' + entry.fields.length + ')' : '');
+      btn.setAttribute('aria-label', 'Tanya tentang ' + entry.name);
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation(); e.currentTarget.blur(); grabFocus();
+        if (!currentNpc || !state.dialogOpen) return;
+        var line = unlockEncEntry(entry.id);
+        var nowPieces = encPiecesOf(ensureEnc(), entry);
+        var lines = [line || entry.fields[entry.fields.length - 1].label + ': ' + entry.fields[entry.fields.length - 1].value];
+        if (nowPieces >= entry.fields.length) {
+          lines.push('Itu semua yang kutahu tentang ' + entry.name +
+            '. Catatan Ensiklopediamu tentangnya sudah lengkap.');
+        }
+        showDialogLines(lines, false);
+      });
+      box.appendChild(btn);
+    });
+  }
   var talkLines = [];
   var questLines = [];
   var questPending = null;
@@ -4711,6 +4769,7 @@ export function initGame(opts) {
     var hasShop = !!SHOP_COMMERCE[currentNpc.id];
     buyBtn.style.display = hasShop ? '' : 'none';
     sellBtn.style.display = hasShop ? '' : 'none';
+    renderTopicButtons();
   }
   function showDialogLines(lines, isQuest) {
     currentLines = lines;
@@ -5064,8 +5123,9 @@ export function initGame(opts) {
   }
   function openDialog(npc) {
     questAction('talk:' + npc.id);
-    /* Ensiklopedia: bicara pertama kali membuka entri karakter;
-       ketuk pintu rumah membuka entri bangunannya. */
+    /* Ensiklopedia bertahap: bicara pertama kali membuka potongan
+       pertama entri karakter; ketuk pintu rumah membuka potongan
+       pertama entri bangunannya. Sisanya lewat bubble "Tentang …". */
     if (ENC_NPC_DIRECT[npc.id]) unlockEncEntry(ENC_NPC_DIRECT[npc.id]);
     if (ENC_KNOCK_BUILDING[npc.id]) unlockEncEntry(ENC_KNOCK_BUILDING[npc.id]);
     currentNpc = npc;
@@ -6337,7 +6397,8 @@ export function initGame(opts) {
       weapon: state.weapon,
       encyclopedia: {
         unlocked: state.encyclopedia ? state.encyclopedia.unlocked.slice() : [],
-        milestones: state.encyclopedia ? state.encyclopedia.milestones.slice() : []
+        milestones: state.encyclopedia ? state.encyclopedia.milestones.slice() : [],
+        pieces: state.encyclopedia && state.encyclopedia.pieces ? Object.assign({}, state.encyclopedia.pieces) : {}
       },
       skillsXp: Object.assign({}, state.skillsXp || {}),
       map: currentMap,
@@ -6387,8 +6448,9 @@ export function initGame(opts) {
       (itemQty('sabit') > 0 ? 'sabit' : (itemQty('palu') > 0 ? 'palu' : null));
     state.encyclopedia = s.encyclopedia ? {
       unlocked: Array.isArray(s.encyclopedia.unlocked) ? s.encyclopedia.unlocked.slice() : [],
-      milestones: Array.isArray(s.encyclopedia.milestones) ? s.encyclopedia.milestones.slice() : []
-    } : { unlocked: [], milestones: [] };
+      milestones: Array.isArray(s.encyclopedia.milestones) ? s.encyclopedia.milestones.slice() : [],
+      pieces: s.encyclopedia.pieces && typeof s.encyclopedia.pieces === 'object' ? Object.assign({}, s.encyclopedia.pieces) : {}
+    } : { unlocked: [], milestones: [], pieces: {} };
     state.skillsXp = Object.assign(
       { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 }, s.skillsXp || {});
     refreshRegions();
@@ -6450,7 +6512,7 @@ export function initGame(opts) {
       firstHarvestDone: false, compostAvailable: true,
       flowerPicked: [false, false],
       nadia: { x: 8.2, z: 0.2 }, quests: {}, dialogSeen: {}, hairColor: 0, animals: [], regions: {}, weapon: null,
-      encyclopedia: { unlocked: [], milestones: [] },
+      encyclopedia: { unlocked: [], milestones: [], pieces: {} },
       skillsXp: { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 },
       map: 'kebun', area: 'Kebun Kakek Tono'
     };

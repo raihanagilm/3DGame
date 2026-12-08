@@ -29,7 +29,7 @@ export const SlimeGelBall: React.FC<SlimeGelBallProps> = ({
             roughness={0.18}
             clearcoat={1}
             emissive={isDeflected ? '#84cc16' : '#14532d'}
-            emissiveIntensity={isDeflected ? 0.7 : 0.3}
+            emissiveIntensity={isDeflected ? 0.9 : 0.55}
           />
         </mesh>
         <mesh position={[0.06, 0.08, 0.12]}>
@@ -37,6 +37,11 @@ export const SlimeGelBall: React.FC<SlimeGelBallProps> = ({
           <meshBasicMaterial color="#ffffff" transparent opacity={0.6} />
         </mesh>
       </group>
+      {/* Halo cahaya bola gel (bercahaya, mudah dibaca dari jauh) */}
+      <mesh scale={1.9}>
+        <sphereGeometry args={[0.19, 14, 12]} />
+        <meshBasicMaterial color={isDeflected ? '#bef264' : '#4ade80'} transparent opacity={0.16} depthWrite={false} />
+      </mesh>
       {/* Jejak tetesan searah pantulan/tembakan */}
       {[-0.3, -0.55].map((dz, i) => (
         <mesh key={i} position={[0, -0.02 * i, dz]}>

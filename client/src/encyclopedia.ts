@@ -19,6 +19,58 @@ export interface EncEntry {
 }
 
 export const ENC_UNLOCK_REWARD = { money: 300, xpKomunikasi: 10 };
+/* Ensiklopedia bertahap: tiap potongan info yang terbuka (lewat bubble
+   topik "Tentang …" atau kunjungan langsung) memberi hadiah kecil ini.
+   Sama dengan versi artifact (Rp75 + 3 XP per potongan). */
+export const ENC_PIECE_REWARD = { money: 75, xpKomunikasi: 3 };
+
+export function encEntryById(id: string): EncEntry | undefined {
+  return ENCYCLOPEDIA.find((e) => e.id === id);
+}
+
+/** Jumlah potongan info entri yang sudah terbuka: entri di `unlocked`
+    terbuka penuh; selain itu dari peta `pieces`. */
+export function encPiecesOf(
+  enc: { unlocked: string[]; pieces?: Record<string, number> } | undefined,
+  entry: EncEntry,
+): number {
+  if (!enc) return 0;
+  if (enc.unlocked.indexOf(entry.id) >= 0) return entry.fields.length;
+  const n = enc.pieces?.[entry.id];
+  return typeof n === "number"
+    ? Math.max(0, Math.min(entry.fields.length, n))
+    : 0;
+}
+
+/* Bubble topik "Tentang …" di dialog tiap karakter: memilih topik membuka
+   SATU potongan info entri terkait, sedikit demi sedikit. Setiap karakter
+   bercerita tentang dirinya, orang/tempat yang ia kenal, dan monster atau
+   bangunan yang berhubungan dengannya. ID entri memakai format versi
+   Vercel ("karakter:x", "monster:y", "bangunan:z"). */
+export const ENC_TOPICS: Record<string, string[]> = {
+  kakek: ["karakter:kakek", "karakter:nadia", "karakter:kevin", "karakter:nenek", "bangunan:rumah-kakek", "monster:slime-besar"],
+  nadia: ["karakter:nadia", "karakter:kevin", "bangunan:taman-kampung", "monster:slime-besar"],
+  kevin: ["karakter:kevin", "karakter:nadia", "bangunan:rumah-sultan", "monster:cyclops-besar"],
+  nenek: ["karakter:nenek", "karakter:kakek", "bangunan:rumah-budi"],
+  bima: ["karakter:bima", "karakter:sari", "bangunan:taman-kampung"],
+  sari: ["karakter:sari", "karakter:bima", "bangunan:taman-kampung"],
+  budi: ["karakter:budi", "karakter:ratna", "bangunan:rumah-budi"],
+  ratna: ["karakter:ratna", "karakter:budi", "bangunan:taman-kampung"],
+  dimas: ["karakter:dimas", "karakter:putri", "bangunan:rumah-dimas", "monster:golem-besar"],
+  putri: ["karakter:putri", "karakter:dimas", "bangunan:taman-kampung"],
+  hendra: ["karakter:hendra", "karakter:clara", "karakter:kevin", "bangunan:rumah-sultan"],
+  clara: ["karakter:clara", "karakter:hendra", "bangunan:rumah-sultan"],
+  herman: ["karakter:herman", "bangunan:warung-madura", "karakter:jaya"],
+  jaya: ["karakter:jaya", "bangunan:toko-kelontong", "karakter:herman", "monster:slime-besar"],
+  yuni: ["karakter:yuni", "bangunan:warteg-bahari", "karakter:slamet"],
+  slamet: ["karakter:slamet", "bangunan:warung-bakso", "karakter:yuni"],
+  ardi: ["karakter:ardi", "bangunan:barbershop", "karakter:kevin"],
+  dewi: ["karakter:dewi", "bangunan:laundry-express", "bangunan:rumah-sultan"],
+  riko: ["karakter:riko", "bangunan:konter-pulsa", "bangunan:gerbang-halte"],
+  maya: ["karakter:maya", "bangunan:apotek-kita", "karakter:nenek", "monster:fire-besar"],
+  rina: ["karakter:rina", "bangunan:indomaret", "karakter:fajar"],
+  fajar: ["karakter:fajar", "bangunan:alfamart", "karakter:rina", "monster:bat-besar"],
+};
 export const ENC_MILESTONE_COUNT = 10;
 export const ENC_MILESTONE_REWARD = 2500;
 export const ENC_COMPLETE_REWARD = 10000;
@@ -135,15 +187,15 @@ export const ENCYCLOPEDIA: EncEntry[] = [
   kar("clara", "🌹", "Bu Clara", "Ibu Kevin", "Kawasan Sultan", "Bunga", "Lembut dan penyayang; sering menengahi Kevin dan Pak Hendra."),
 
   /* ---------------- Monster (5 besar + 5 mini) ---------------- */
-  mon("slime-besar", "🟢", "Slime Besar", "Rawa Lendir", "Baik hati; lendir tubuhnya menyumbat aliran air. Lemah terhadap wangi Gel Bunga.", "Gel Slime", "Pecah Gelembung Lendir", true),
+  mon("slime-besar", "🟢", "Slime Besar", "Rawa Lendir", "Baik hati; lendir tubuhnya menyumbat aliran air. Lemah terhadap wangi Gel Bunga.", "Gel Slime", "Tebas Gelembung & Pantul Inti Gel", true),
   mon("mini-slime", "🟢", "Mini Slime", "Rawa Lendir (bagian luar)", "Lincah dan berkelompok; bisa dikalahkan dengan Sabit atau Palu.", "Gel Slime (kadang-kadang)", "—", false),
-  mon("golem-besar", "🪨", "Golem Besar", "Tebing Batu Karang", "Tubuhnya sekeras karang; titik retaknya adalah kelemahannya. Tangannya terlalu besar untuk membersihkan saluran irigasi.", "Batu Inti", "Pukul Titik Retak", true),
+  mon("golem-besar", "🪨", "Golem Besar", "Tebing Batu Karang", "Tubuhnya sekeras karang; titik retaknya adalah kelemahannya. Tangannya terlalu besar untuk membersihkan saluran irigasi.", "Batu Inti", "Gebuk Kepala Golem (Whack-a-Golem)", true),
   mon("mini-golem", "🪨", "Mini Golem", "Tebing Batu Karang (bagian luar)", "Keras kepala dan lambat; hati-hati dengan ayunan batunya.", "Batu Inti (kadang-kadang)", "—", false),
-  mon("cyclops-besar", "👁️", "Cyclops Besar", "Gua Mata Satu", "Satu mata yang tajam; hanya lapar dan gelisah, bukan jahat. Suka Kangkung.", "Kristal Mata", "Panahan Sasaran", true),
+  mon("cyclops-besar", "👁️", "Cyclops Besar", "Gua Mata Satu", "Satu mata yang tajam; hanya lapar dan gelisah, bukan jahat. Suka Kangkung.", "Kristal Mata", "Lari Gua 3-Jalur & Lempar Senjata", true),
   mon("mini-cyclops", "👁️", "Mini Cyclops", "Gua Mata Satu (bagian luar)", "Mengawasi gua dengan mata kecilnya; jarak aman adalah kunci.", "Kristal Mata (kadang-kadang)", "—", false),
-  mon("bat-besar", "🦇", "Bat Besar", "Gua Seribu Sayap", "Pemimpin kelelawar; anak-anaknya pulang mengikuti bunyi lonceng angin. Aktif malam hari.", "Guano", "Lari Gua Seribu Sayap", true),
+  mon("bat-besar", "🦇", "Bat Besar", "Gua Seribu Sayap", "Pemimpin kelelawar; anak-anaknya pulang mengikuti bunyi lonceng angin. Aktif malam hari.", "Guano", "Panahan Pemecah Perisai Titik Lemah", true),
   mon("mini-bat", "🦇", "Mini Bat", "Gua Seribu Sayap (bagian luar)", "Terbang berputar dan sulit ditebak; lebih aktif saat malam.", "Guano (kadang-kadang)", "—", false),
-  mon("fire-besar", "🔥", "Fire Besar", "Kawah Tanah Merah", "Tubuh bara yang panas; menyejukkan diri dengan Es Teh. Menjaga hutan bambu dari api liar.", "Bara Abadi", "Siram Bara", true),
+  mon("fire-besar", "🔥", "Fire Besar", "Kawah Tanah Merah", "Tubuh bara yang panas; menyejukkan diri dengan Es Teh. Menjaga hutan bambu dari api liar.", "Bara Abadi", "Pertahanan Hutan & Duel Jurus Air", true),
   mon("mini-fire", "🔥", "Mini Fire", "Kawah Tanah Merah (bagian luar)", "Percikan api berjalan; jangan didekati tanpa senjata.", "Bara Abadi (kadang-kadang)", "—", false),
 
   /* ---------------- Bangunan (21) ---------------- */

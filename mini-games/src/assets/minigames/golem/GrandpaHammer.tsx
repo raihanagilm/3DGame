@@ -7,6 +7,8 @@ export interface GrandpaHammerProps {
   chargeLevel?: number;
   /** Kemajuan ayunan 0..1: 0 terangkat, 0.5 menghantam, 1 kembali. */
   swingProgress?: number;
+  /** Bonus Palu Emas aktif: kepala palu berubah emas bercahaya. */
+  golden?: boolean;
 }
 
 // Palu Kakek: kepala palu besi tempa besar di gagang kayu tua.
@@ -15,6 +17,7 @@ export const GrandpaHammer: React.FC<GrandpaHammerProps> = ({
   rotationY = 0,
   chargeLevel = 0,
   swingProgress = 0,
+  golden = false,
 }) => {
   const swingAngle = -2.2 + Math.sin(Math.min(1, swingProgress) * Math.PI) * 2.4;
   const glow = chargeLevel;
@@ -36,11 +39,11 @@ export const GrandpaHammer: React.FC<GrandpaHammerProps> = ({
           <mesh castShadow>
             <boxGeometry args={[0.46, 0.2, 0.2]} />
             <meshStandardMaterial
-              color="#57534e"
-              metalness={0.55}
-              roughness={0.45}
-              emissive={glow > 0.02 ? '#f59e0b' : '#000000'}
-              emissiveIntensity={glow * 1.4}
+              color={golden ? '#fbbf24' : '#57534e'}
+              metalness={golden ? 0.9 : 0.55}
+              roughness={golden ? 0.22 : 0.45}
+              emissive={golden ? '#f59e0b' : glow > 0.02 ? '#f59e0b' : '#000000'}
+              emissiveIntensity={golden ? 0.85 : glow * 1.4}
             />
           </mesh>
           {[-0.24, 0.24].map((x, i) => (

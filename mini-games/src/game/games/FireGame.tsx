@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { RakaPlayerRig } from '../../assets/characters/RakaPlayerRig';
+import { CameraWeapon, FpCamera } from '../FirstPerson';
 import { FireMonster } from '../../assets/monsters';
 import { EmberOrbitRing, FireballMeteor, TidalWaveWall, WaterCasterCan, WaterJetStream } from '../../assets/minigames/fire';
 import type { BambooBurnStage } from '../../assets/minigames/fire';
@@ -33,9 +33,9 @@ import {
 } from '../engine';
 
 const CFG = gameConfig('fire');
-const BOSS_POS: [number, number, number] = [0, 0.1, -3.2];
-const TREE_X = [-3.4, -1.7, 0, 1.7, 3.4];
-const TREE_Z = 4.3;
+const BOSS_POS: [number, number, number] = [0, 0.1, -4.4]; // dimundurkan (boss terlalu dekat)
+const TREE_X = [-3.6, -2.4, -1.2, 0, 1.2, 2.4, 3.6]; // 7 rumpun lebih rimbun (coba Raihan)
+const TREE_Z = 1.05; // garis rumpun di depan bawah bingkai (POV orang pertama)
 const BURN_SECONDS = 7;
 
 interface Tree {
@@ -122,7 +122,7 @@ const newSim = (): Sim => ({
 });
 
 const ballPos = (b: Fireball): [number, number, number] => {
-  const tx = TREE_X[b.tree];
+  const tx = TREE_X[b.tree] ?? 0;
   const t = Math.min(1, b.t);
   return [
     BOSS_POS[0] + (tx - BOSS_POS[0]) * t,
@@ -230,7 +230,7 @@ export const FireGame: React.FC<GameSceneProps> = ({ mode, paused, input, recove
         const volley = enraged ? 3 : free && sim.wave >= 5 ? 3 : free && sim.wave >= 3 ? 2 : 1;
         sim.volleyTimer = (enraged ? 4.4 : 3.4) * (free ? ws.spawnFactor : 1) * (0.9 + Math.random() * 0.2);
         const targets = new Set<number>();
-        while (targets.size < volley) targets.add(Math.floor(Math.random() * 5));
+        while (targets.size < volley) targets.add(Math.floor(Math.random() * TREE_X.length));
         for (const tree of targets) {
           sim.balls.push({ id: sim.nextId++, tree, t: 0, dur: 2.3 / (free ? ws.speed : enraged ? 1.2 : 1), overheat: enraged });
         }
@@ -269,6 +269,7 @@ export const FireGame: React.FC<GameSceneProps> = ({ mode, paused, input, recove
       }
       if (b.t >= 1) {
         const tr = sim.trees[b.tree];
+        if (!tr) continue;
         if (tr.stage === 'healthy') {
           tr.stage = 'burning';
           tr.burnT = 0;
@@ -287,7 +288,7 @@ export const FireGame: React.FC<GameSceneProps> = ({ mode, paused, input, recove
       if (tr.stage === 'charred') charred += 1;
       if (tr.stage !== 'burning') return;
       tr.burnT += dt;
-      const nearAim = Math.hypot(sim.aimX - TREE_X[i], sim.aimZ - TREE_Z) < 0.95;
+      const nearAim = Math.hypot(sim.aimX - (TREE_X[i] ?? 0), sim.aimZ - TREE_Z) < 0.95;
       if (sim.spraying && nearAim) {
         tr.douseT += dt;
         if (tr.douseT >= 0.8) {
@@ -361,7 +362,7 @@ export const FireGame: React.FC<GameSceneProps> = ({ mode, paused, input, recove
 
     if (mode === 'cerita' && isDefeated(sim.boss)) finish('won');
     else if (sim.core.hearts <= 0) finish('lost');
-    else if (charred >= 5) {
+    else if (charred >= TREE_X.length) {
       sim.lostByTrees = true;
       finish('lost');
     }
@@ -386,7 +387,6 @@ export const FireGame: React.FC<GameSceneProps> = ({ mode, paused, input, recove
   }
 
   function pushHud() {
-    const free = mode === 'bebas';
     const burning = sim.trees.filter((t) => t.stage === 'burning').length;
     const charred = sim.trees.filter((t) => t.stage === 'charred').length;
     const hud: HudData = {
@@ -404,7 +404,7 @@ export const FireGame: React.FC<GameSceneProps> = ({ mode, paused, input, recove
       wave: sim.wave,
       elapsed: Math.floor(sim.t),
       message: sim.message,
-      subInfo: `Pohon: ${5 - charred}/5 berdiri • Terbakar ${burning} • Hangus ${charred}${sim.ringActive ? ` • Cincin bara: ${sim.emberCount}/3` : ''} • Tahan AKSI untuk menyiram`,
+      subInfo: `Pohon: ${TREE_X.length - charred}/${TREE_X.length} berdiri • Terbakar ${burning} • Hangus ${charred}${sim.ringActive ? ` • Cincin bara: ${sim.emberCount}/3` : ''} • Tahan di arena untuk menyiram`,
     };
     const json = JSON.stringify(hud);
     if (json !== hudJson.current) {
@@ -425,15 +425,22 @@ export const FireGame: React.FC<GameSceneProps> = ({ mode, paused, input, recove
   const dz = sim.aimZ - jetOrigin[2];
   const dist = Math.max(0.6, Math.hypot(dx, dz));
   const jetRotY = Math.atan2(-dx, -dz);
-  const curtain = sim.aimZ > 3.3;
-  const rakaState = sim.status === 'lost' || sim.hurtT > 0 ? 'hurt' : sim.spraying ? 'waterCast' : 'idle';
+  const curtain = sim.aimZ > 0.6;
 
   return (
     <group>
+      {/* POV orang pertama: kamera setinggi mata mengikuti Raka. */}
+      <FpCamera
+        getPos={() => [sim.rakaX * 0.9, 1.5, 2.45]}
+        getTarget={() => [sim.rakaX * 0.4, 0.85, BOSS_POS[2]]}
+      />
       <CraterBackground
         phase={sim.phase}
         lavaGlow={enraged ? 1 : 0.65}
         treeBurnStages={sim.trees.map((t) => t.stage)}
+        treeLineZ={TREE_Z}
+        treeScale={0.62}
+        treeXs={TREE_X}
       />
       <FireMonster
         position={BOSS_POS}
@@ -469,12 +476,15 @@ export const FireGame: React.FC<GameSceneProps> = ({ mode, paused, input, recove
         <ringGeometry args={[0.16, 0.22, 20]} />
         <meshBasicMaterial color="#0284c7" transparent opacity={0.85} side={2} depthWrite={false} />
       </mesh>
-      <group position={[sim.rakaX, 0, 2.1]}>
-        <RakaPlayerRig actionState={rakaState} phase={sim.phase} rotationY={Math.PI} />
-        <group position={[0.32, 0.82, -0.2]} rotation={[0, Math.PI, 0]}>
-          <WaterCasterCan waterPressure={sim.spraying ? 0.95 : 0.4} phase={sim.phase} />
-        </group>
-      </group>
+      {/* Badan Raka tidak dirender: hanya Gembor Pusaka + tangan di
+          tepi bawah layar (ruang kamera), miring menyemprot saat aktif. */}
+      <CameraWeapon
+        position={[0.36, -0.35, -0.62]}
+        rotation={[sim.spraying ? 0.35 : 0.1, Math.PI, 0]}
+        scale={1.55}
+      >
+        <WaterCasterCan waterPressure={sim.spraying ? 0.95 : 0.4} phase={sim.phase} />
+      </CameraWeapon>
       {sim.spraying && (
         <WaterJetStream position={jetOrigin} rotationY={jetRotY} waterPressure={0.9} length={dist * 1.12} curtain={curtain} phase={sim.phase} />
       )}

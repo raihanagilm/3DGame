@@ -52,108 +52,80 @@ const fmtTime = (s: number) => {
   return `${m}:${String(d).padStart(2, '0')}`;
 };
 
-// HUD tempur light mode (Bagian 4): panel terang bersih, teks tegas,
-// ikon vektor satu warna, telegraphing tetap di objek 3D.
+// HUD tempur RAMPING (arahan Raihan 2026-12-08): overlay tipis
+// transparan di atas arena layar penuh — TANPA tombol panah/AKSI di
+// layar. Kontrol sentuh langsung di arena (ketuk/gesek/tahan), keyboard
+// tetap jalan. Yang tersisa hanya: chip skor/boss tipis kiri atas,
+// hati + bar Power-Up tipis kanan atas, ikon jeda kecil pojok kanan
+// atas (Keluar ada di menu jeda), dan banner pesan kecil yang memudar.
 export const CombatHud: React.FC<{
   hud: HudData;
   paused: boolean;
   onPause: () => void;
   onExit: () => void;
   onSpecial: () => void;
-  onTouch: (ev: string) => void;
-}> = ({ hud, paused, onPause, onExit, onSpecial, onTouch }) => {
+  onTouch?: (ev: string) => void;
+}> = ({ hud, paused, onPause }) => {
   const bossPct = Math.max(0, (hud.bossHp / hud.bossMaxHp) * 100);
   const enraged = hud.mode === 'cerita' && hud.bossHp > 0 && hud.bossHp <= hud.bossMaxHp / 2;
   return (
     <div className="hud">
-      <div className="hud-top">
-        <div className="hud-panel hud-boss">
-          {hud.mode === 'cerita' ? (
-            <>
-              <div className="hud-boss-head">
-                <strong>{hud.bossName}</strong>
-                <span>
-                  {Math.ceil(hud.bossHp)} / {hud.bossMaxHp} HP{enraged ? ' — FASE MARAH' : ''}
-                </span>
-              </div>
-              <div className="hud-bar boss">
-                <div className={`hud-bar-fill${enraged ? ' enraged' : ''}`} style={{ width: `${bossPct}%` }} />
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="hud-boss-head">
-                <strong>SKOR {hud.score.toLocaleString('id-ID')}</strong>
-                <span>
-                  Kombo x{hud.multiplier} (rentetan {hud.streak}) — Gelombang {hud.wave}
-                </span>
-              </div>
-              <div className="hud-bar score">
-                <div className="hud-bar-fill score" style={{ width: `${Math.min(100, (hud.multiplier / 5) * 100)}%` }} />
-              </div>
-            </>
-          )}
-          <div className="hud-sub">
-            <span>{hud.subInfo}</span>
-            <span className="hud-time">{fmtTime(hud.elapsed)}</span>
-          </div>
-        </div>
+      <div className="hud-chip hud-chip-main">
+        {hud.mode === 'cerita' ? (
+          <>
+            <span className="hud-chip-title">
+              {hud.bossName} · {Math.ceil(hud.bossHp)}/{hud.bossMaxHp}
+              {enraged ? ' · MARAH' : ''}
+            </span>
+            <span className="hud-bar boss">
+              <span className={`hud-bar-fill${enraged ? ' enraged' : ''}`} style={{ width: `${bossPct}%` }} />
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="hud-chip-title">
+              Skor {hud.score.toLocaleString('id-ID')} · x{hud.multiplier} · Gel. {hud.wave}
+            </span>
+            <span className="hud-bar score">
+              <span className="hud-bar-fill score" style={{ width: `${Math.min(100, (hud.multiplier / 5) * 100)}%` }} />
+            </span>
+          </>
+        )}
+        <span className="hud-chip-sub">
+          {hud.subInfo} · {fmtTime(hud.elapsed)}
+        </span>
+      </div>
 
-        <div className="hud-panel hud-status">
-          <div className="hud-hearts" aria-label={`${hud.hearts} hati`}>
+      <div className="hud-right">
+        <div className="hud-chip hud-chip-status">
+          <span className="hud-hearts" aria-label={`${hud.hearts} hati`}>
             {Array.from({ length: MAX_HEARTS }).map((_, i) => (
               <HeartIcon key={i} filled={i < hud.hearts} dim={hud.invulnerable} />
             ))}
-          </div>
-          <div className="hud-power-head">
-            <span>Power-Up</span>
-            <span>{Math.floor(hud.power)}%</span>
-          </div>
-          <div className="hud-bar power">
-            <div className="hud-bar-fill power" style={{ width: `${hud.power}%` }} />
-          </div>
-          <button
-            type="button"
-            className="btn hud-special"
-            disabled={hud.power < 100}
-            onClick={onSpecial}
-            title="Jurus Spesial (Spasi / Q)"
-          >
-            {hud.specialLabel}
-          </button>
+          </span>
+          <span className="hud-bar power">
+            <span className="hud-bar-fill power" style={{ width: `${hud.power}%` }} />
+          </span>
+          <span className="hud-chip-sub">
+            {hud.power >= 100 ? 'Jurus siap! (Spasi / ketuk 2x)' : `Power ${Math.floor(hud.power)}%`}
+          </span>
         </div>
-
-        <div className="hud-panel hud-actions">
-          <button type="button" className="btn btn-small" onClick={onPause}>
-            {paused ? 'Lanjut' : 'Jeda'}
-          </button>
-          <button type="button" className="btn btn-small" onClick={onExit}>
-            Keluar
-          </button>
-        </div>
-      </div>
-
-      {hud.message && <div className="hud-message">{hud.message}</div>}
-
-      <div className="hud-touch" aria-hidden={false}>
-        <div className="hud-touch-group">
-          <button type="button" className="touch-btn" onClick={() => onTouch('ArrowLeft')}>
-            ◀
-          </button>
-          <button type="button" className="touch-btn" onClick={() => onTouch('ArrowUp')}>
-            ▲
-          </button>
-          <button type="button" className="touch-btn" onClick={() => onTouch('ArrowDown')}>
-            ▼
-          </button>
-          <button type="button" className="touch-btn" onClick={() => onTouch('ArrowRight')}>
-            ▶
-          </button>
-        </div>
-        <button type="button" className="touch-btn action" onClick={() => onTouch('KeyJ')}>
-          AKSI
+        <button
+          type="button"
+          className="hud-pause"
+          onClick={onPause}
+          aria-label={paused ? 'Lanjut bermain' : 'Jeda'}
+          title={paused ? 'Lanjut (P / Esc)' : 'Jeda (P / Esc) — Keluar ada di menu jeda'}
+        >
+          {paused ? '▶' : '❚❚'}
         </button>
       </div>
+
+      {hud.message && (
+        <div key={hud.message} className="hud-message">
+          {hud.message}
+        </div>
+      )}
     </div>
   );
 };
@@ -163,9 +135,10 @@ export const CombatHud: React.FC<{
 export const EndOverlay: React.FC<{
   result: SessionResult;
   previousBest: number;
+  menuLabel?: string;
   onRestart: () => void;
   onMenu: () => void;
-}> = ({ result, previousBest, onRestart, onMenu }) => {
+}> = ({ result, previousBest, menuLabel = 'Kembali ke Menu', onRestart, onMenu }) => {
   const cfg = gameConfig(result.gameId);
   const isFree = result.mode === 'bebas';
   return (
@@ -237,7 +210,7 @@ export const EndOverlay: React.FC<{
             Main Lagi
           </button>
           <button type="button" className="btn btn-small" onClick={onMenu}>
-            Kembali ke Menu
+            {menuLabel}
           </button>
         </div>
       </div>

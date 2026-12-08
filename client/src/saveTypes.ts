@@ -106,7 +106,12 @@ export interface GameState {
   animals?: AnimalState[];
   regions?: Partial<Record<RegionId, RegionState>>;
   weapon?: "sabit" | "palu" | null;
-  encyclopedia?: { unlocked: string[]; milestones: string[] };
+  encyclopedia?: {
+    unlocked: string[];
+    milestones: string[];
+    /** Ensiklopedia bertahap: potongan info terbuka per entri (id -> jumlah). */
+    pieces?: Record<string, number>;
+  };
   skillsXp?: Record<string, number>;
   map?: string;
   area: string;

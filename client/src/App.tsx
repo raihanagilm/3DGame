@@ -18,6 +18,7 @@ import {
   SkyDome,
   StylizedCloud,
 } from "./original-assets/assets/landscape/SkyDome";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
@@ -31,6 +32,7 @@ import {
   ENCYCLOPEDIA,
   ENCYCLOPEDIA_TOTALS,
   ENC_CATEGORY_LABEL,
+  encPiecesOf,
   type EncCategory,
 } from "./encyclopedia";
 import { LIVESTOCK_CATALOG, SHOP_COMMERCE, WEAPON_CATALOG } from "./shops";
@@ -870,6 +872,7 @@ function GameScreen({
           <button id="buy-btn-2" className="buy-btn" style={{ display: "none" }}>
             Jual
           </button>
+          <span id="topic-btns" className="topic-btns" />
           <button id="dialog-close" className="btn small" aria-label="Nanti saja, tutup dialog">
             Nanti saja
           </button>
@@ -1247,6 +1250,12 @@ function GameScreen({
       {panel === "minigame" && bossRegion && (
         <BossMiniGame
           region={bossRegion}
+          mode="cerita"
+          recoveredCount={
+            Object.values(gameRef.current?.snapshot().regions ?? {}).filter(
+              (r) => r?.status === "pulih",
+            ).length
+          }
           onExit={() => {
             setBossRegion(null);
             setPanel("none");
@@ -1486,6 +1495,7 @@ function GameScreen({
       {encOpen && (
         <EncyclopediaPanel
           unlocked={gameRef.current?.snapshot().encyclopedia?.unlocked ?? []}
+          pieces={gameRef.current?.snapshot().encyclopedia?.pieces ?? {}}
           onClose={() => setEncOpen(false)}
         />
       )}
@@ -1777,7 +1787,7 @@ function MainMenu({
   const [view, setView] = useState<MenuView>("modes");
   const [hi, setHi] = useState(0);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
-  const [encUnlocked, setEncUnlocked] = useState<string[] | null>(null);
+  const [encUnlocked, setEncUnlocked] = useState<{ unlocked: string[]; pieces: Record<string, number> } | null>(null);
   const [infoPref, setInfoPref] = useState<string | null>(() => {
     try {
       return localStorage.getItem("kebun-raka-info-collapsed");
@@ -1808,14 +1818,17 @@ function MainMenu({
     const auto = saves.find((s) => s.slot === "autosave");
     const target = auto ?? latestSave;
     if (!target) {
-      setEncUnlocked([]);
+      setEncUnlocked({ unlocked: [], pieces: {} });
       return;
     }
     try {
       const res = await api.getSave({ slot: target.slot });
-      setEncUnlocked(res.save?.state.encyclopedia?.unlocked ?? []);
+      setEncUnlocked({
+        unlocked: res.save?.state.encyclopedia?.unlocked ?? [],
+        pieces: res.save?.state.encyclopedia?.pieces ?? {},
+      });
     } catch {
-      setEncUnlocked([]);
+      setEncUnlocked({ unlocked: [], pieces: {} });
     }
   };
 
@@ -2046,7 +2059,7 @@ function MainMenu({
       : (viewDesc[view] ?? "");
 
   return (
-    <div className="front-screen modeselect-screen">
+    <div className={`front-screen modeselect-screen${navSuspended ? " suspended" : ""}`} aria-hidden={navSuspended || undefined}>
       <div className="ms-layout">
         <div className="ms-main">
           <div className="ms-left">
@@ -2210,7 +2223,8 @@ function MainMenu({
 
       {encUnlocked !== null && (
         <EncyclopediaPanel
-          unlocked={encUnlocked}
+          unlocked={encUnlocked.unlocked}
+          pieces={encUnlocked.pieces}
           onClose={() => setEncUnlocked(null)}
         />
       )}
@@ -2220,13 +2234,17 @@ function MainMenu({
 
 function EncyclopediaPanel({
   unlocked,
+  pieces = {},
   onClose,
 }: {
   unlocked: string[];
+  /** Ensiklopedia bertahap: potongan info terbuka per entri. */
+  pieces?: Record<string, number>;
   onClose: () => void;
 }) {
   const [cat, setCat] = useState<EncCategory>("karakter");
   const unlockedSet = new Set(unlocked);
+  const encState = { unlocked, pieces };
   const totalAll = ENCYCLOPEDIA.length;
   const totalOpen = ENCYCLOPEDIA.filter((e) => unlockedSet.has(e.id)).length;
   const pct = totalAll ? Math.round((totalOpen / totalAll) * 100) : 0;
@@ -2241,10 +2259,12 @@ function EncyclopediaPanel({
           </button>
         </div>
         <p className="panel-sub">
-          Terbuka {totalOpen} dari {totalAll} entri ({pct}%). Membuka entri
-          baru memberi hadiah Rp300 + 10 XP Komunikasi. Sepuluh entri dalam
-          satu kategori memberi bonus Rp2.500; kategori yang lengkap memberi
-          Rp10.000 dan item kenang-kenangan.
+          Terbuka penuh {totalOpen} dari {totalAll} entri ({pct}%). Info
+          entri terbuka sedikit demi sedikit: tanya warga lewat bubble
+          “Tentang …” di percakapan atau kunjungi langsung tempatnya —
+          tiap potongan memberi hadiah Rp75. Sepuluh entri lengkap dalam
+          satu kategori memberi bonus Rp2.500; kategori yang lengkap
+          memberi Rp10.000 dan item kenang-kenangan.
         </p>
         <div className="enc-tabs">
           {cats.map((c) => {
@@ -2265,23 +2285,39 @@ function EncyclopediaPanel({
         <div className="enc-grid">
           {ENCYCLOPEDIA.filter((e) => e.cat === cat).map((entry) => {
             const open = unlockedSet.has(entry.id);
+            const pieceCount = encPiecesOf(encState, entry);
+            const partial = !open && pieceCount > 0;
             return (
               <div key={entry.id} className={"enc-card" + (open ? "" : " locked")}>
                 <div className="enc-card-head">
-                  <span className={"enc-icon" + (open ? "" : " silhouette")} aria-hidden="true">
+                  <span className={"enc-icon" + (open || partial ? "" : " silhouette")} aria-hidden="true">
                     {entry.icon}
                   </span>
-                  <strong>{open ? entry.name : "???"}</strong>
+                  <strong>{open || partial ? entry.name : "???"}</strong>
                 </div>
-                {open ? (
-                  <dl className="enc-fields">
-                    {entry.fields.map((f) => (
-                      <div key={f.label}>
-                        <dt>{f.label}</dt>
-                        <dd>{f.value}</dd>
-                      </div>
-                    ))}
-                  </dl>
+                {open || partial ? (
+                  <>
+                    <dl className="enc-fields">
+                      {entry.fields.map((f, i) =>
+                        i < pieceCount ? (
+                          <div key={f.label}>
+                            <dt>{f.label}</dt>
+                            <dd>{f.value}</dd>
+                          </div>
+                        ) : (
+                          <div key={f.label} className="enc-field locked">
+                            <dt>{f.label}</dt>
+                            <dd>???</dd>
+                          </div>
+                        ),
+                      )}
+                    </dl>
+                    {partial && (
+                      <p className="enc-partial-note">
+                        Info terbuka {pieceCount}/{entry.fields.length} — tanya lagi lewat bubble “Tentang {entry.name}”.
+                      </p>
+                    )}
+                  </>
                 ) : (
                   <p className="enc-hint">🔒 {entry.cara}</p>
                 )}
@@ -2302,7 +2338,6 @@ function MiniGamesScreen({ onBack }: { onBack: () => void }) {
   });
   const scores: MiniGameScore[] = scoresQuery.data?.scores ?? [];
   const [playing, setPlaying] = useState<RegionId | null>(null);
-  const [playKey, setPlayKey] = useState(0);
   const [result, setResult] = useState<{
     region: RegionId;
     score: number;
@@ -2310,6 +2345,42 @@ function MiniGamesScreen({ onBack }: { onBack: () => void }) {
     isRecord: boolean;
     best: number;
   } | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  /* Fokus masuk ke dialog saat terbuka, Tab berputar di dalam dialog,
+     dan Esc menutup. Tanpa ini fokus keyboard tertinggal di papan menu
+     di belakang modal (bug lama: Tab tidak pernah mencapai tombol). */
+  useEffect(() => {
+    if (playing) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    panel.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (result) setResult(null);
+        else onBack();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const focusables = panel.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey && (active === first || active === panel)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [playing, result, onBack]);
 
   const handleFinishScore = async (score: number) => {
     const region = playing;
@@ -2339,23 +2410,33 @@ function MiniGamesScreen({ onBack }: { onBack: () => void }) {
   };
 
   if (playing) {
-    return (
+    const record = scores.find((s) => s.game === playing);
+    /* Arena dirender lewat portal ke <body>: di atas semua lapisan menu
+       dan canvas ilustrasi 3D. */
+    return createPortal(
       <BossMiniGame
-        key={playKey}
         region={playing}
-        freeMode
-        onFinish={() => setPlaying(null)}
-        onFinishScore={(score) => void handleFinishScore(score)}
+        mode="bebas"
+        previousBest={record?.best_score ?? 0}
+        onFinish={(_won, score) => void handleFinishScore(score)}
         onExit={() => setPlaying(null)}
-      />
+      />,
+      document.body,
     );
   }
 
   if (result) {
     const meta = MINIGAMES.find((m) => m.region === result.region)!;
-    return (
-      <div className="overlay">
-        <div className="panel plate" role="dialog" aria-label="Hasil mini game">
+    return createPortal(
+      <div className="overlay modal-top">
+        <div
+          className="panel plate"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Hasil mini game"
+          tabIndex={-1}
+          ref={panelRef}
+        >
           <div className="panel-head">
             <h2>{meta.title}</h2>
             <button
@@ -2380,7 +2461,6 @@ function MiniGamesScreen({ onBack }: { onBack: () => void }) {
               className="btn primary"
               onClick={() => {
                 setResult(null);
-                setPlayKey((k) => k + 1);
                 setPlaying(result.region);
               }}
             >
@@ -2394,13 +2474,21 @@ function MiniGamesScreen({ onBack }: { onBack: () => void }) {
             </button>
           </div>
         </div>
-      </div>
+      </div>,
+      document.body,
     );
   }
 
-  return (
-    <div className="overlay">
-      <div className="panel plate" role="dialog" aria-label="Daftar mini games mode bebas">
+  return createPortal(
+    <div className="overlay modal-top">
+      <div
+        className="panel plate"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Daftar mini games mode bebas"
+        tabIndex={-1}
+        ref={panelRef}
+      >
         <div className="panel-head">
           <h2>Mini Games — Mode Bebas</h2>
           <button className="btn small" onClick={onBack} aria-label="Kembali ke menu">
@@ -2408,8 +2496,9 @@ function MiniGamesScreen({ onBack }: { onBack: () => void }) {
           </button>
         </div>
         <p className="panel-sub">
-          Main bebas untuk kejar skor setinggi-tingginya. Mode ini tidak
-          mengubah kebun, misi, stamina, atau uangmu.
+          Mini game boss 3D baru, mode bebas kejar skor bergelombang dengan
+          kombo sampai x5. Mode ini tidak mengubah kebun, misi, stamina,
+          atau uangmu; rekor tersimpan di akunmu.
         </p>
         <div className="minigame-list">
           {MINIGAMES.map((meta) => {
@@ -2431,10 +2520,7 @@ function MiniGamesScreen({ onBack }: { onBack: () => void }) {
                 </div>
                 <button
                   className="btn primary small"
-                  onClick={() => {
-                    setPlayKey((k) => k + 1);
-                    setPlaying(meta.region);
-                  }}
+                  onClick={() => setPlaying(meta.region)}
                 >
                   Main
                 </button>
@@ -2448,7 +2534,8 @@ function MiniGamesScreen({ onBack }: { onBack: () => void }) {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -71,12 +71,13 @@ export const MINIGAME_IDS = [
 export type MiniGameId = (typeof MINIGAME_IDS)[number];
 
 // Ambang bintang 1/2/3 per mini game (sama dengan yang dipakai client).
+// Ambang untuk mini game 3D baru (mode bebas kejar skor bergelombang).
 export const MINIGAME_STAR_THRESHOLDS: Record<MiniGameId, [number, number, number]> = {
-  rawa: [200, 350, 500],
-  tebing: [500, 900, 1300],
-  "gua-mata": [45, 75, 105],
-  "gua-sayap": [400, 800, 1200],
-  kawah: [600, 1000, 1400],
+  rawa: [1200, 3000, 6000],
+  tebing: [1500, 3500, 7000],
+  "gua-mata": [1500, 3500, 7000],
+  "gua-sayap": [1200, 3000, 6000],
+  kawah: [1500, 3500, 7500],
 };
 
 export function starsForScore(game: MiniGameId, score: number): number {
@@ -207,6 +208,11 @@ export const gameStateSchema = z.object({
     .object({
       unlocked: z.array(z.string().max(64)).max(200),
       milestones: z.array(z.string().max(32)).max(20),
+      /* Ensiklopedia bertahap: jumlah potongan info yang sudah terbuka
+         per entri (entri di `unlocked` berarti terbuka penuh). */
+      pieces: z
+        .record(z.string().max(64), z.number().int().min(0).max(9))
+        .optional(),
     })
     .optional(),
   skillsXp: z.record(z.string().max(24), z.number().int().min(0).max(999999)).optional(),

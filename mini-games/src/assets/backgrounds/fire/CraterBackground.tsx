@@ -18,6 +18,13 @@ export interface CraterBackgroundProps {
   /** Status bakar 5 rumpun bambu yang dijaga (untuk gameplay Fire);
    *  default semua sehat seperti tampilan latar semula. */
   treeBurnStages?: BambooBurnStage[];
+  /** Garis z rumpun bambu yang dijaga + skala tampilnya. Default lama
+      (belakang Raka) dipertahankan untuk Asset Studio; game orang
+      pertama memakai garis depan bawah bingkai. */
+  treeLineZ?: number;
+  treeScale?: number;
+  /** Posisi x rumpun yang dijaga (samakan dengan daftar pohon game). */
+  treeXs?: number[];
 }
 
 // Background tematik Kawah Tanah Merah (Tahap 2): bibir kawah tanah merah,
@@ -31,6 +38,9 @@ export const CraterBackground: React.FC<CraterBackgroundProps> = ({
   lightLevel = 0.55,
   fogIntensity = 0.4,
   treeBurnStages,
+  treeLineZ = 4.3,
+  treeScale = 1,
+  treeXs = [-3.4, -1.7, 0, 1.7, 3.4],
 }) => {
   const lavaTex = useMemo(() => getLavaCrackleTexture(), []);
   const flicker = 0.92 + Math.sin(phase * 5.1) * 0.05 + Math.sin(phase * 11.7) * 0.03;
@@ -57,7 +67,7 @@ export const CraterBackground: React.FC<CraterBackgroundProps> = ({
         [3.1, -0.6, 1.2],
         [-3.6, 1.4, 2.4],
         [1.8, -3.1, 0.2],
-      ].map(([x, z, rot], i) => (
+      ].map(([x = 0, z = 0, rot = 0], i) => (
         <mesh key={i} position={[x, 0.012, z]} rotation={[-Math.PI / 2, 0, rot]}>
           <planeGeometry args={[1.5, 0.16]} />
           <meshStandardMaterial
@@ -92,9 +102,11 @@ export const CraterBackground: React.FC<CraterBackgroundProps> = ({
         />
       </mesh>
 
-      {/* Hutan bambu di belakang posisi Raka (+Z): 5 rumpun yang dijaga */}
-      {[-3.4, -1.7, 0, 1.7, 3.4].map((x, i) => (
-        <BambooTreeCluster key={i} position={[x, 0, 4.3]} phase={phase} burnStage={treeBurnStages?.[i] ?? 'healthy'} />
+      {/* 5 rumpun bambu yang dijaga, sepanjang garis treeLineZ */}
+      {treeXs.map((x, i) => (
+        <group key={i} position={[x, 0, treeLineZ]} scale={treeScale}>
+          <BambooTreeCluster phase={phase} burnStage={treeBurnStages?.[i] ?? 'healthy'} />
+        </group>
       ))}
       {/* Batang bambu tambahan sebagai dinding hutan di belakangnya */}
       {[-4.6, -2.6, -0.8, 1.1, 2.9, 4.6].map((x, i) => (
