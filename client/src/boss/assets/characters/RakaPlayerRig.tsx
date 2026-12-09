@@ -30,6 +30,35 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 // Kurva 3 titik: naik ke puncak di tengah lalu kembali.
 const arc = (p: number) => Math.sin(Math.min(1, Math.max(0, p)) * Math.PI);
 
+/** Kemajuan animasi lempar saat ancang-ancang mencapai puncak. */
+export const THROW_WINDUP_P = 0.38;
+/**
+ * Kemajuan animasi lempar saat senjata lepas dari tangan Raka: sesudah
+ * lengan berayun ke depan melewati atas kepala (sudut 3,55 rad).
+ */
+export const THROW_RELEASE_P = 0.65;
+
+const easeInOut = (t: number) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
+
+/**
+ * Sudut lengan kanan (rotX bahu) selama lemparan overarm, kemajuan
+ * 0..1: ancang-ancang ke belakang-atas (2,3 rad), berayun melewati
+ * atas kepala (π) dan senjata lepas di THROW_RELEASE_P (3,55 rad,
+ * tangan tinggi di depan), lalu follow-through ke depan-bawah.
+ * Dipakai bersama oleh pose rig dan posisi senjata di tangan supaya
+ * senjata selalu menempel di tangan sampai titik lepasnya.
+ */
+export function throwArmAngle(p: number): number {
+  // Ancang-ancang ke belakang-atas sampai THROW_WINDUP_P.
+  if (p < THROW_WINDUP_P) return lerp(-0.5, 2.3, easeInOut(p / THROW_WINDUP_P));
+  // Ayunan ke depan melewati atas kepala; senjata lepas tepat di
+  // THROW_RELEASE_P saat sudut mencapai 3,55 rad.
+  const swing = Math.min(1, (p - THROW_WINDUP_P) / (THROW_RELEASE_P - THROW_WINDUP_P));
+  if (swing < 1) return lerp(2.3, 3.55, easeInOut(swing));
+  const follow = Math.min(1, (p - THROW_RELEASE_P) / (1 - THROW_RELEASE_P));
+  return lerp(3.55, 4.4, easeInOut(follow));
+}
+
 function poseFor(state: RakaActionState, p: number, phase: number): KiboPose {
   const base: KiboPose = {
     position: [0, 0, 0],
@@ -101,22 +130,42 @@ function poseFor(state: RakaActionState, p: number, phase: number): KiboPose {
       base.bodyTiltX = 0.08 * h;
       break;
     }
-    case 'roll':
-      base.bodyTiltX = p * Math.PI * 2;
-      base.position[1] = -0.18 + arc(p) * 0.1;
-      base.leftLegX = -0.7;
-      base.rightLegX = -0.5;
-      base.leftArmX = -0.9;
-      base.rightArmX = -0.9;
+    case 'roll': {
+      // Berguling maju satu putaran penuh mengelilingi titik tengah badan
+      // (c = 0,68, setengah tinggi Raka), BUKAN mengelilingi telapak kaki:
+      // rotasi di kaki membuat badan terbalik ke bawah lantai di tengah
+      // gulingan (Raka hilang ke dalam tanah). Offset y/z di bawah menjaga
+      // titik tengah tetap di ketinggian c sehingga tidak ada bagian badan
+      // yang menembus lantai, lalu kembali persis ke pose lari di p=1.
+      const c = 0.68;
+      const th = -p * Math.PI * 2; // negatif: kepala berguling ke depan (-Z)
+      base.bodyTiltX = th;
+      base.position[1] = c * (1 - Math.cos(th));
+      base.position[2] = -c * Math.sin(th);
+      base.leftLegX = -1.15;
+      base.rightLegX = -0.95;
+      base.leftArmX = -1.2;
+      base.rightArmX = -1.2;
+      base.headTiltX = 0.35;
       break;
+    }
     case 'throw': {
-      const wind = p < 0.35 ? p / 0.35 : 1;
-      const release = p < 0.35 ? 0 : Math.min(1, (p - 0.35) / 0.3);
-      base.rightArmX = lerp(0.6, -2.2, wind * (1 - release)) + release * 1.6;
-      base.rightArmZ = 0.35 + 0.5 * wind * (1 - release);
-      base.bodySpinY = -0.3 * wind + 0.45 * release;
-      base.leftArmX = -0.8 * release;
-      base.bodyTiltX = 0.16 * release;
+      // Lemparan overarm terbaca dari belakang: lengan kanan ditarik
+      // ke belakang-atas (ancang-ancang), berayun melewati atas kepala
+      // ke depan, senjata lepas di THROW_RELEASE_P, lalu follow-through
+      // ke depan-bawah. Kaki tetap berlari selama melempar.
+      const wind = Math.min(1, p / THROW_WINDUP_P);
+      const release = p < THROW_WINDUP_P ? 0 : Math.min(1, (p - THROW_WINDUP_P) / (THROW_RELEASE_P - THROW_WINDUP_P));
+      base.rightArmX = throwArmAngle(p);
+      base.rightArmZ = 0.35 + 0.45 * wind * (1 - release);
+      base.bodySpinY = 0.32 * wind * (1 - release) - 0.28 * release;
+      base.leftArmX = 0.4 * wind * (1 - release) - 0.75 * release;
+      base.leftArmZ = -0.35 - 0.25 * release;
+      base.bodyTiltX = -0.08 * wind * (1 - release) + 0.2 * release;
+      const runS = Math.sin(phase * 9);
+      base.leftLegX = runS * 0.65;
+      base.rightLegX = -runS * 0.65;
+      base.position[1] = Math.abs(Math.cos(phase * 9)) * 0.04;
       break;
     }
     case 'bowAim':

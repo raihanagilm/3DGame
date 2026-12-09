@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { getMonsterSkinTexture } from '../../textures';
-import { MistSheets, SceneFog, SkyDome } from '../shared';
+import { SceneFog } from '../shared';
 
 export interface BatCaveBackgroundProps {
   position?: [number, number, number];
@@ -61,7 +61,6 @@ export const BatCaveBackground: React.FC<BatCaveBackgroundProps> = ({
   );
   return (
     <group position={position}>
-      <SkyDome color="#191423" radius={50} />
       <SceneFog color="#241d33" intensity={fogIntensity} />
       <pointLight position={[0, 2.4, 1.5]} intensity={3 + lightLevel * 8} color="#a5c4ff" distance={16} />
 
@@ -94,7 +93,8 @@ export const BatCaveBackground: React.FC<BatCaveBackgroundProps> = ({
         <boxGeometry args={[15, 0.6, 11]} />
         <meshStandardMaterial color="#2b2436" roughness={1} />
       </mesh>
-      {[-4.5, -2.6, -0.7, 1.4, 3.3, 5].map((x, i) => (
+      {/* Stalaktit hanya di tepi koridor, jauh dari cincin simpul boss */}
+      {[-5.2, -4.4, 4.4, 5.2].map((x, i) => (
         <mesh key={i} position={[x, 4.35 - (i % 3) * 0.14, -1 - (i % 4)]} rotation={[Math.PI, 0, 0]} castShadow>
           <coneGeometry args={[0.17, 0.9 + (i % 3) * 0.25, 7]} />
           <meshStandardMaterial color="#453b55" roughness={1} />
@@ -123,7 +123,6 @@ export const BatCaveBackground: React.FC<BatCaveBackgroundProps> = ({
       <BatSilhouette position={[-4.4, 3.1, -5.2]} phase={phase} scale={1.3} />
       <BatSilhouette position={[4.6, 2.6, -5.4]} phase={phase} scale={1.05} />
 
-      <MistSheets phase={phase} intensity={fogIntensity} color="#9db4dd" y={0.6} spread={9} count={4} />
     </group>
   );
 };

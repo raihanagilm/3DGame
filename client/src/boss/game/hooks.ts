@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { classifyGesture } from './gesture';
 
 // Keadaan input bersama untuk semua mini-game: keyboard (Set kode tombol),
 // penunjuk (posisi ternormalisasi -1..1 + tombol ditekan), dan antrean
-// kejadian diskret (lompat, geser jalur, aksi sentuh) yang dikonsumsi game.
+// kejadian diskret yang dikonsumsi game. Kontrol sentuh langsung di arena:
+// ketuk (Tap), ketuk dua kali (DoubleTap, jurus spesial), dan usap
+// (SwipeLeft/Right/Up/Down) dihasilkan dari gerakan penunjuk di canvas.
 export interface InputState {
   keys: Set<string>;
   pointer: { nx: number; ny: number; down: boolean };
@@ -16,7 +17,21 @@ export const createInput = (): InputState => ({
   queue: [],
 });
 
+const SWIPE_PX = 24;
+const TAP_MAX_MS = 350;
+const TAP_MAX_PX = 18;
+
 export function useInputBinding(input: React.MutableRefObject<InputState>) {
+  const gesture = useRef({
+    anchorX: 0,
+    anchorY: 0,
+    startX: 0,
+    startY: 0,
+    startT: 0,
+    swiped: false,
+    lastTapT: -1000,
+  });
+
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -38,72 +53,75 @@ export function useInputBinding(input: React.MutableRefObject<InputState>) {
     };
   }, [input]);
 
-  /* Kontrol sentuh LANGSUNG di arena (tanpa tombol di layar), diikat di
-     level WINDOW dengan listener native (bukan handler React pada div):
-     terbukti andal di atas canvas R3F pada semua peramban mobile —
-     handler React pada pembungkus canvas pernah tidak tersampaikan
-     sehingga usap Cyclops & tahan siram Fire tidak terbaca sama sekali.
-     - tahan di arena = pointer.down (menarik busur, menyiram, charged
-       bonk, menggerakkan Raka).
-     - ketuk cepat = 'Tap' (lempar senjata Cyclops).
-     - usap = kejadian panah arah usapan (jalur/lompat/guling).
-     - ketuk dua kali cepat = 'Special' (Jurus Spesial). */
-  useEffect(() => {
-    const gesture = { x: 0, y: 0, t: 0, lastTap: 0 };
-    const arenaRect = (e: PointerEvent) => {
-      const t = e.target as HTMLElement | null;
-      const host = t?.closest?.('.game-canvas');
-      return host ? host.getBoundingClientRect() : null;
-    };
-    const setPos = (e: PointerEvent) => {
-      const r = arenaRect(e);
-      if (!r) return false;
-      input.current.pointer.nx = ((e.clientX - r.left) / r.width) * 2 - 1;
-      input.current.pointer.ny = ((e.clientY - r.top) / r.height) * 2 - 1;
-      return true;
-    };
-    const onDown = (e: PointerEvent) => {
-      if (!setPos(e)) return;
+  const setPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    input.current.pointer.nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+    input.current.pointer.ny = ((e.clientY - r.top) / r.height) * 2 - 1;
+  };
+
+  const pointerHandlers = {
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      setPointer(e);
+      if (!input.current.pointer.down) return;
+      const g = gesture.current;
+      // SATU gestur = TEPAT SATU perintah usap (keputusan pemain
+      // 2026-12-09): sesudah usapan pertama terpicu, gerakan lanjutan
+      // jari yang sama diabaikan — tidak ada langkah ganda/duplikat.
+      // Dua langkah = dua usapan terpisah (jari diangkat dulu).
+      if (g.swiped) return;
+      const dx = e.clientX - g.anchorX;
+      const dy = e.clientY - g.anchorY;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_PX) return;
+      const ev =
+        Math.abs(dx) >= Math.abs(dy)
+          ? dx > 0
+            ? 'SwipeRight'
+            : 'SwipeLeft'
+          : dy > 0
+            ? 'SwipeDown'
+            : 'SwipeUp';
+      input.current.queue.push(ev);
+      g.swiped = true;
+    },
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      setPointer(e);
       input.current.pointer.down = true;
       input.current.queue.push('PointerDown');
-      const now = performance.now();
-      if (now - gesture.lastTap < 320) input.current.queue.push('Special');
-      gesture.x = e.clientX;
-      gesture.y = e.clientY;
-      gesture.t = now;
-    };
-    const onMove = (e: PointerEvent) => {
-      setPos(e);
-    };
-    const onUp = (e: PointerEvent) => {
-      const wasDown = input.current.pointer.down;
+      const g = gesture.current;
+      g.anchorX = e.clientX;
+      g.anchorY = e.clientY;
+      g.startX = e.clientX;
+      g.startY = e.clientY;
+      g.startT = performance.now();
+      g.swiped = false;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
+      setPointer(e);
       input.current.pointer.down = false;
-      if (!wasDown) return;
       input.current.queue.push('PointerUp');
-      const g = classifyGesture(e.clientX - gesture.x, e.clientY - gesture.y, performance.now() - gesture.t);
-      if (g) {
-        input.current.queue.push(g);
-        if (g === 'Tap') gesture.lastTap = performance.now();
+      const g = gesture.current;
+      const quick = performance.now() - g.startT < TAP_MAX_MS;
+      const still = Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < TAP_MAX_PX;
+      if (quick && still && !g.swiped) {
+        const now = performance.now();
+        if (now - g.lastTapT < 400) {
+          input.current.queue.push('DoubleTap');
+          g.lastTapT = -1000;
+        } else {
+          input.current.queue.push('Tap');
+          g.lastTapT = now;
+        }
       }
-    };
-    const onCancel = () => {
+    },
+    onPointerCancel: () => {
       input.current.pointer.down = false;
-    };
-    window.addEventListener('pointerdown', onDown);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
-    return () => {
-      window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-    };
-  }, [input]);
-
-  // Handler React dikembalikan kosong: pengikatan aktif ada di listener
-  // window di atas (satu-satunya sumber, mencegah kejadian ganda).
-  const pointerHandlers = {};
+      input.current.queue.push('PointerUp');
+    },
+    onPointerLeave: () => {
+      // Dengan pointer capture, leave tidak mengakhiri seretan sentuh.
+    },
+  };
   return pointerHandlers;
 }
 

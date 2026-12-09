@@ -41,20 +41,19 @@ export const ShieldWeakNode: React.FC<ShieldWeakNodeProps> = ({
   }
   const pulse = 0.75 + 0.25 * Math.sin(phase * 4);
   const color = isFakeDecoy ? '#581c87' : '#22d3ee';
-  const emissive = isFakeDecoy ? '#3b0764' : '#0891b2';
   return (
     <group position={pos}>
       <mesh>
-        <octahedronGeometry args={[0.11, 0]} />
-        <meshStandardMaterial color={color} emissive={emissive} emissiveIntensity={1.6 * pulse} roughness={0.2} />
+        <octahedronGeometry args={[0.15, 0]} />
+        <meshBasicMaterial color={isFakeDecoy ? color : "#22d3ee"} depthTest={false} />
       </mesh>
-      <mesh scale={1.7}>
-        <octahedronGeometry args={[0.11, 0]} />
-        <meshBasicMaterial color={color} transparent opacity={0.22 * pulse} depthWrite={false} />
+      <mesh scale={1.3}>
+        <octahedronGeometry args={[0.15, 0]} />
+        <meshBasicMaterial color={color} transparent opacity={0.16 * pulse} depthWrite={false} depthTest={false} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.15, 0.18, 16]} />
-        <meshBasicMaterial color={color} transparent opacity={0.5 * pulse} side={2} depthWrite={false} />
+        <meshBasicMaterial color={color} transparent opacity={0.65 * pulse} side={2} depthWrite={false} depthTest={false} />
       </mesh>
     </group>
   );

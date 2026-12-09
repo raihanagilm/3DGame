@@ -1,10 +1,10 @@
 import React, { useMemo } from 'react';
 import * as THREE from 'three';
 import {
-  createChibiHeadGeometry,
-  createHairHelmetGeometry,
-  createTaperedStrandGeometry,
-  getHairSheenTexture,
+createChibiHeadGeometry,
+createHairHelmetGeometry,
+createTaperedStrandGeometry,
+getHairSheenTexture,
 } from './rakaHairGeometry';
 
 interface RakaHeadProps {

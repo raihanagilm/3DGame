@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import type { AssetPlacement } from '../street/StreetElements';
 import {
-  getBrickTexture,
-  getShopSignTexture,
-  getStripedAwningTexture,
+getBrickTexture,
+getShopSignTexture,
+getStripedAwningTexture,
 } from '../street/textures';
 
 export const Barbershop: React.FC<AssetPlacement> = ({

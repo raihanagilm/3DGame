@@ -1,7 +1,7 @@
 import React from 'react';
 import { CaveLaneSegment } from '../../minigames/cyclops/CaveLaneSegment';
 import { CaveStalactite } from '../../minigames/cyclops/CaveStalactite';
-import { GlowDisc, SceneFog, SkyDome } from '../shared';
+import { GlowDisc, SceneFog } from '../shared';
 
 export interface CaveCorridorBackgroundProps {
   position?: [number, number, number];
@@ -21,7 +21,7 @@ const SEGMENT_LENGTH = 6;
 // berstalaktit, berkas cahaya dari celah, dan ujung lorong bercahaya.
 export const CaveCorridorBackground: React.FC<CaveCorridorBackgroundProps> = ({
   position = [0, 0, 0],
-
+  phase: _phase = 0,
   lightLevel = 0.45,
   fogIntensity = 0.55,
   segmentCount = 5,
@@ -29,13 +29,12 @@ export const CaveCorridorBackground: React.FC<CaveCorridorBackgroundProps> = ({
   const endZ = -segmentCount * SEGMENT_LENGTH - 1.5;
   return (
     <group position={position}>
-      <SkyDome color="#171310" radius={60} />
-      <SceneFog color="#241d18" intensity={fogIntensity} />
+      <SceneFog color="#3a2d21" intensity={fogIntensity * 0.7} />
 
       {/* Tanah dasar gua di bawah segmen (menutup seluruh bidang pandang) */}
       <mesh position={[0, -0.04, -segmentCount * SEGMENT_LENGTH * 0.4]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[26, segmentCount * SEGMENT_LENGTH + 22]} />
-        <meshStandardMaterial color="#241c15" roughness={1} />
+        <meshStandardMaterial color="#453627" roughness={1} />
       </mesh>
 
       {/* Segmen lorong tileable berulang */}
@@ -43,46 +42,53 @@ export const CaveCorridorBackground: React.FC<CaveCorridorBackgroundProps> = ({
         <CaveLaneSegment key={i} segmentIndex={0} position={[0, 0.02, -i * SEGMENT_LENGTH]} length={SEGMENT_LENGTH} />
       ))}
 
-      {/* Dinding samping penuh sepanjang koridor: bingkai pandangan
-          tertutup batu, tidak ada bidang hitam kosong di tepi. */}
-      {[-1, 1].map((side) => (
-        <mesh key={side} position={[side * 3.05, 1.55, -segmentCount * SEGMENT_LENGTH * 0.42]} receiveShadow>
-          <boxGeometry args={[0.7, 3.4, segmentCount * SEGMENT_LENGTH + 16]} />
-          <meshStandardMaterial color="#2b2119" roughness={1} />
-        </mesh>
-      ))}
-
-      {/* Langit-langit gua lebar per segmen + stalaktit gantung HANYA di
-          tepi dinding (dekorasi), tidak di tengah pandangan / jalur. */}
+      {/* Langit-langit gua per segmen + stalaktit gantung */}
       {Array.from({ length: segmentCount }).map((_, i) => (
         <group key={i}>
-          <mesh position={[0, 2.95, -i * SEGMENT_LENGTH - SEGMENT_LENGTH / 2]} receiveShadow>
-            <boxGeometry args={[7.4, 0.5, SEGMENT_LENGTH + 0.1]} />
-            <meshStandardMaterial color="#33291f" roughness={1} />
+          <mesh position={[0, 6.75, -i * SEGMENT_LENGTH - SEGMENT_LENGTH / 2]} receiveShadow>
+            <boxGeometry args={[10.6, 0.5, SEGMENT_LENGTH + 0.1]} />
+            <meshStandardMaterial color="#4c3d2e" roughness={1} />
           </mesh>
-          {[-1, 1].map((side, k) => (
-            <group key={k} position={[side * 2.45, 0.45, -i * SEGMENT_LENGTH - 1.6 - k * 3]}>
-              <CaveStalactite laneIndex={0} dropProgress={0} cracked={k === 1} />
-            </group>
+          {/* Stalaktit dekorasi hanya di tepi langit-langit, jauh dari jalur */}
+          {[-4.1, 4.1].map((x, k) => (
+            <CaveStalactite
+              key={k}
+              position={[x, 0, -i * SEGMENT_LENGTH - 2 - k * 2.6]}
+              ceilY={6.45}
+              length={0.95}
+              dropProgress={0}
+            />
           ))}
         </group>
       ))}
 
       {/* Stalagmit di tepi dinding */}
-      {Array.from({ length: segmentCount }).map((_, i) => (
-        <mesh key={i} position={[-1.85, 0.3, -i * SEGMENT_LENGTH - 3]} castShadow>
-          <coneGeometry args={[0.22, 0.68, 7]} />
-          <meshStandardMaterial color="#4a3b2c" roughness={1} />
-        </mesh>
-      ))}
+      {Array.from({ length: segmentCount }).map((_, i) => {
+        const side = i % 2 === 0 ? -1 : 1;
+        return (
+          <mesh key={i} position={[side * 4.15, 0.3, -i * SEGMENT_LENGTH - 3]} castShadow>
+            <coneGeometry args={[0.22, 0.6 + (i % 3) * 0.15, 7]} />
+            <meshStandardMaterial color="#4a3b2c" roughness={1} />
+          </mesh>
+        );
+      })}
 
-      {/* Cahaya gua dari titik lampu saja (tanpa bidang transparan
-          melintangi koridor — keluhan coba Raihan). */}
-      <pointLight position={[-0.7, 1.6, -7.5]} intensity={2 + lightLevel * 6} color="#fde68a" distance={9} />
+      {/* Berkas cahaya dari celah langit-langit + titik terangnya */}
+      <pointLight position={[0, 2.6, -4]} intensity={3 + lightLevel * 7} color="#fde68a" distance={12} />
+      <pointLight position={[0, 4.4, -16]} intensity={2 + lightLevel * 6} color="#fde68a" distance={16} />
 
-      {/* Ujung lorong bercahaya: pintu keluar gua */}
-      <GlowDisc position={[0, 1.6, endZ]} radius={1.9} color="#fef3c7" opacity={0.35 + lightLevel * 0.6} />
-      <pointLight position={[0, 1.6, endZ + 2.5]} intensity={4 + lightLevel * 10} color="#fde68a" distance={14} />
+      {/* Ujung lorong: dinding gua gelap melengkung menutup di belakang boss,
+          tanpa panel terang bertepi persegi. */}
+      <mesh position={[0, 3.4, endZ - 1.5]}>
+        <planeGeometry args={[22, 13]} />
+        <meshStandardMaterial color="#2a1f2e" roughness={1} />
+      </mesh>
+      <mesh position={[0, 3.2, endZ - 0.8]} scale={[1.25, 1, 1]}>
+        <circleGeometry args={[4.6, 28]} />
+        <meshBasicMaterial color="#3b2a4a" transparent opacity={0.55} />
+      </mesh>
+      <GlowDisc position={[0, 3.4, endZ - 0.4]} radius={2.1} color="#a78bfa" opacity={0.16 + lightLevel * 0.12} />
+      <pointLight position={[0, 3.1, endZ + 2.5]} intensity={2 + lightLevel * 5} color="#c4b5fd" distance={20} />
 
     </group>
   );

@@ -89,7 +89,7 @@ export const StylizedPerson: React.FC<StylizedPersonProps> = ({
   return (
     <group position={position} rotation={[0, rotationY, 0]} scale={[s, s, s]}>
       {/* Torso + Collar/Button/Belt Trim */}
-      <mesh position={[0, 0.68, 0]} scale={[1.05, 1, 0.88]} castShadow receiveShadow>
+      <mesh name="anim-torso" position={[0, 0.68, 0]} scale={[1.05, 1, 0.88]} castShadow receiveShadow>
         <capsuleGeometry args={[0.25, 0.24, 14, 24]} />
         <meshStandardMaterial color={spec.topHex} roughness={0.68} />
       </mesh>
@@ -104,7 +104,7 @@ export const StylizedPerson: React.FC<StylizedPersonProps> = ({
       <CharacterSignatureProps id={spec.id} />
 
       {spec.isDress ? (
-        <group>
+        <group name="anim-hips">
           <mesh position={[0, 0.44, 0]} castShadow>
             <cylinderGeometry args={[0.27, 0.36, 0.38, 22]} />
             <meshStandardMaterial color={spec.bottomHex} roughness={0.72} />
@@ -115,14 +115,14 @@ export const StylizedPerson: React.FC<StylizedPersonProps> = ({
           </mesh>
         </group>
       ) : (
-        <mesh position={[0, 0.44, 0]} scale={[1.05, 0.65, 0.9]} castShadow>
+        <mesh name="anim-hips" position={[0, 0.44, 0]} scale={[1.05, 0.65, 0.9]} castShadow>
           <sphereGeometry args={[0.24, 20, 16]} />
           <meshStandardMaterial color={spec.bottomHex} roughness={0.75} />
         </mesh>
       )}
 
       {/* Arms Connected Flush to Torso with Smooth Shoulder Spheres */}
-      <group position={[-0.27, 0.82, 0]} rotation={[0, 0, -0.32]}>
+      <group name="anim-arm-left" position={[-0.27, 0.82, 0]} rotation={[0, 0, -0.32]}>
         <mesh scale={[1.0, 0.95, 0.95]} castShadow>
           <sphereGeometry args={[0.088, 16, 16]} />
           <meshStandardMaterial color={spec.topHex} roughness={0.68} />
@@ -137,7 +137,7 @@ export const StylizedPerson: React.FC<StylizedPersonProps> = ({
         </mesh>
         <ChibiHand skinHex={spec.skinHex} side="left" />
       </group>
-      <group position={[0.27, 0.82, 0]} rotation={[0, 0, 2.35 + wave]}>
+      <group name="anim-arm-right" position={[0.27, 0.82, 0]} rotation={[0, 0, wavePhase > 0 ? 2.35 + wave : 0.32]}>
         <mesh scale={[1.0, 0.95, 0.95]} castShadow>
           <sphereGeometry args={[0.088, 16, 16]} />
           <meshStandardMaterial color={spec.topHex} roughness={0.68} />
@@ -154,7 +154,7 @@ export const StylizedPerson: React.FC<StylizedPersonProps> = ({
       </group>
 
       {spec.hasCane && (
-        <group position={[-0.44, 0.38, 0.1]}>
+        <group name="anim-cane" position={[-0.44, 0.38, 0.1]}>
           <mesh castShadow>
             <cylinderGeometry args={[0.022, 0.02, 0.76, 10]} />
             <meshStandardMaterial color="#78350F" roughness={0.7} />
@@ -168,7 +168,7 @@ export const StylizedPerson: React.FC<StylizedPersonProps> = ({
 
       {/* Legs, Socks & Detailed Sneakers/Shoes */}
       {[-0.13, 0.13].map((lx) => (
-        <group key={lx} position={[lx, 0.42, 0]}>
+        <group key={lx} name={lx < 0 ? "anim-leg-left" : "anim-leg-right"} position={[lx, 0.42, 0]}>
           <mesh position={[0, -0.15, 0]} castShadow>
             <cylinderGeometry args={[0.088, 0.076, 0.22, 14]} />
             <meshStandardMaterial color={spec.isDress ? spec.skinHex : spec.bottomHex} roughness={0.7} />
@@ -189,7 +189,7 @@ export const StylizedPerson: React.FC<StylizedPersonProps> = ({
       ))}
 
       {/* Sculpted Raka-Style Head & Face */}
-      <group position={[0, 1.24, 0]}>
+      <group name="anim-head" position={[0, 1.24, 0]}>
         <mesh geometry={headGeo} castShadow receiveShadow>
           <meshStandardMaterial color={spec.skinHex} roughness={0.52} />
         </mesh>

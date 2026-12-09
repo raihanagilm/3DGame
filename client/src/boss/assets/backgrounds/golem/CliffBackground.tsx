@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { getMonsterSkinTexture } from '../../textures';
-import { FloatingMotes, GlowDisc, SceneFog, ScatteredRocks, SkyDome } from '../shared';
+import { FloatingMotes, GlowDisc, SceneFog, ScatteredRocks } from '../shared';
 
 export interface CliffBackgroundProps {
   position?: [number, number, number];
@@ -27,7 +27,6 @@ export const CliffBackground: React.FC<CliffBackgroundProps> = ({
   const floorTex = useMemo(() => getMonsterSkinTexture('#9c8a70', '#6e5f49'), []);
   return (
     <group position={position}>
-      <SkyDome color="#f6cf8e" />
       <SceneFog color="#e8cf9f" intensity={fogIntensity} />
       <GlowDisc position={[-9, 7.5, -24]} radius={3.4} color="#fff3c4" opacity={0.55 + lightLevel * 0.45} />
       <directionalLight position={[-5, 7, 2]} intensity={0.4 + lightLevel * 1.1} color="#ffd9a0" />

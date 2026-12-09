@@ -4,10 +4,10 @@ import type { InteriorProps } from '../types';
 import { EtalaseLauk } from './EtalaseLauk';
 import { DiningSet } from './DiningSet';
 import {
-  MenuPricePoster,
-  WallFan,
-  HandwashCorner,
-  HangingKerupuk,
+MenuPricePoster,
+WallFan,
+HandwashCorner,
+HangingKerupuk,
 } from './WartegWallProps';
 
 export const WartegInterior: React.FC<InteriorProps> = ({

@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import * as THREE from 'three';
 import {
-  createHairHelmetGeometry,
-  createTaperedStrandGeometry,
-  getHairSheenTexture,
+createHairHelmetGeometry,
+createTaperedStrandGeometry,
+getHairSheenTexture,
 } from '../../components/rakaHairGeometry';
 import type { CharacterSpec } from './characterCatalog';
 

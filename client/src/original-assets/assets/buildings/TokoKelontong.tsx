@@ -1,11 +1,11 @@
 import React, { useMemo } from 'react';
 import type { AssetPlacement } from '../street/StreetElements';
 import {
-  getRollingDoorTexture,
-  getShopSignTexture,
-  getShopWindowTexture,
-  getStripedAwningTexture,
-  getVerticalBannerTexture,
+getRollingDoorTexture,
+getShopSignTexture,
+getShopWindowTexture,
+getStripedAwningTexture,
+getVerticalBannerTexture,
 } from '../street/textures';
 
 export const TokoKelontong: React.FC<AssetPlacement> = ({

@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import type { KiboPose } from '../../animation/choreography';
 import {
-  CrossbodyPinSatchel,
-  LayeredTealScarf,
-  SculptedChibiHand,
+CrossbodyPinSatchel,
+LayeredTealScarf,
+SculptedChibiHand,
 } from './RakaAccessories';
 import { RakaHead } from './RakaHead';
 import { getBatikSleeveTexture } from './rakaTextures';

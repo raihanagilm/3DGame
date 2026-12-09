@@ -32,7 +32,7 @@ export const Chicken: React.FC<LivestockProps> = ({
     <group position={position} rotation={[0, rotationY, 0]} scale={scale}>
       {/* Kaki oranye bergerak + 3 jari cakar (terhubung rapat) */}
       {[-0.09, 0.09].map((lx, i) => (
-        <group key={i} position={[lx, 0.28, 0]} rotation={[i === 0 ? legSwing : -legSwing, 0, 0]}>
+        <group key={i} name={i === 0 ? "anim-leg-left" : "anim-leg-right"} position={[lx, 0.28, 0]} rotation={[i === 0 ? legSwing : -legSwing, 0, 0]}>
           <mesh position={[0, -0.13, 0]} castShadow>
             <cylinderGeometry args={[0.024, 0.022, 0.26, 8]} />
             <meshStandardMaterial color="#f97316" />
@@ -62,6 +62,7 @@ export const Chicken: React.FC<LivestockProps> = ({
       {[-1, 1].map((side) => (
         <group
           key={side}
+          name={side < 0 ? "anim-wing-left" : "anim-wing-right"}
           position={[side * 0.19, 0.44, 0]}
           rotation={[0, 0, side * (0.15 + wingFlap)]}
         >
@@ -78,7 +79,7 @@ export const Chicken: React.FC<LivestockProps> = ({
 
       {/* Ekor 3 helai bulu melengkung */}
       {!isChild && (
-        <group position={[0, 0.52, -0.24]}>
+        <group name="anim-tail" position={[0, 0.52, -0.24]}>
           {[-0.06, 0, 0.06].map((ex, i) => (
             <mesh key={i} position={[ex, 0.04 + (i === 1 ? 0.04 : 0), 0]} rotation={[-0.7 - i * 0.1, 0, ex * 1.5]} castShadow>
               <coneGeometry args={[0.06, isMale ? 0.3 : 0.18, 6]} />
@@ -89,7 +90,7 @@ export const Chicken: React.FC<LivestockProps> = ({
       )}
 
       {/* Kepala, Paruh 2 bagian, Mata berlapis, Jengger 3-lobus & Pial */}
-      <group position={[0, 0.63 + headBob, 0.12]}>
+      <group name="anim-head" position={[0, 0.63 + headBob, 0.12]}>
         <mesh castShadow>
           <sphereGeometry args={[isChild ? 0.17 : 0.15, 16, 12]} />
           <meshStandardMaterial map={tex} roughness={0.7} />

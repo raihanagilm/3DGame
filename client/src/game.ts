@@ -4,9 +4,10 @@
 // snapshot/restore for database saves. DOM HUD lives in App.tsx.
 import * as THREE from "three";
 import { SHOP_COMMERCE } from "./shops";
-import { ENCYCLOPEDIA_INDEX, ENCYCLOPEDIA_TOTALS, ENC_NPC_DIRECT, ENC_KNOCK_BUILDING, ENC_MENTIONS, ENC_MAP_UNLOCKS, ENC_SHOP_UNLOCKS, ENC_MILESTONE_COUNT, ENC_MILESTONE_REWARD, ENC_COMPLETE_REWARD, ENC_SOUVENIR, ENC_PIECE_REWARD, ENC_TOPICS, encEntryById, encPiecesOf } from "./encyclopedia";
 import { assetBridge, ASSET_FLOWER_BEDS, BACKGROUND_TREES, TAMAN_BENCHES } from "./assetBridge";
 import { mountOriginalAssets } from "./OriginalAssets";
+import { loadMapModule, MAP_ROUTE_INDEX } from "./maps/loadMap";
+import { ENCYCLOPEDIA, ENC_MILESTONE_ITEMS, ENC_TOPICS, encPieces } from "./encyclopedia";
 
 export function initGame(opts) {
   var onEvent = (opts && opts.onEvent) || function () {};
@@ -14,7 +15,7 @@ export function initGame(opts) {
   var destroyed = false;
   var errBox = document.getElementById('error');
   function showError(msg) { errBox.style.display = 'block'; errBox.textContent = 'Ada masalah: ' + msg; }
-  window.addEventListener('error', function (e) { showError(e.message || 'kesalahan tak dikenal'); });
+  window.addEventListener('error', function (e) { if (!destroyed) showError(e.message || 'kesalahan tak dikenal'); });
 
   var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -32,8 +33,12 @@ export function initGame(opts) {
     quests: {}, dialogSeen: {}, hairColor: 0,
     firstHarvestDone: false, compostAvailable: true,
     flowerPicked: [false, false], fertilizerMode: false, animals: [], regions: {}, weapon: null,
-    encyclopedia: { unlocked: [], milestones: [], pieces: {} },
-    skillsXp: { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 }
+    minigameRecords: {}, encyclopedia: { unlocked: {}, milestones: {} },
+    skills: {
+      bertani: { level: 1, xp: 0 }, bertarung: { level: 1, xp: 0 },
+      berternak: { level: 1, xp: 0 }, memancing: { level: 1, xp: 0 },
+      komunikasi: { level: 1, xp: 0 }
+    }
   };
   var ITEM_NAMES = {
     'bibit-kangkung': 'Bibit Kangkung', 'kangkung': 'Kangkung',
@@ -52,9 +57,9 @@ export function initGame(opts) {
     'guano': 'Guano', 'bara-abadi': 'Bara Abadi', 'sabit': 'Sabit', 'palu': 'Palu',
     'makanan-rumahan': 'Makanan Rumahan', 'makanan-mewah': 'Makanan Mewah',
     'pupuk-bunga': 'Pupuk Bunga', 'bingkai-foto': 'Bingkai Foto',
-    'layangan-koleksi': 'Layangan', 'stiker-bunga': 'Stiker Bunga',
-    'album-kampung': 'Album Kampung', 'trofi-penjaga': 'Trofi Penjaga',
-    'peta-emas': 'Peta Emas Kampung'
+    'ikan': 'Ikan', 'ikan-langka': 'Ikan Langka',
+    'telur-emas': 'Telur Emas', 'susu-premium': 'Susu Premium',
+    'layangan-koleksi': 'Layangan', 'stiker-bunga': 'Stiker Bunga'
   };
   var FOOD_STAMINA = {
     'nasi-rames': 30, 'bakso': 40, 'es-teh': 5, 'gorengan': 8,
@@ -87,84 +92,157 @@ export function initGame(opts) {
     }
     return false;
   }
-  /* ================= Ensiklopedia (bertahap) =================
-     Info entri terbuka SEDIKIT DEMI SEDIKIT: tiap bubble topik
-     "Tentang …" di dialog karakter (dan tiap kunjungan langsung)
-     membuka SATU potongan info berikutnya, hadiah Rp75 + 3 XP
-     Komunikasi per potongan. Entri masuk `unlocked` hanya sesudah
-     terbuka penuh; tonggak dihitung dari entri yang terbuka penuh:
-     10 entri per kategori Rp2.500; kategori lengkap Rp10.000 +
-     item kenang-kenangan. Keadaan tersimpan di state.encyclopedia
-     (ikut data simpanan akun; akun terisolasi per pengguna). */
-  function ensureEnc() {
-    if (!state.encyclopedia) state.encyclopedia = { unlocked: [], milestones: [], pieces: {} };
-    if (!state.encyclopedia.pieces) state.encyclopedia.pieces = {};
-    return state.encyclopedia;
+  /* ================= Skill & level Raka =================
+     5 skill Lv1-10; naik level butuh 100 x level saat ini.
+     Efek angka mengikuti dokumen Skill_Level_Kebun_Raka.md. */
+  var SKILL_NAMES = {
+    bertani: 'Bertani', bertarung: 'Bertarung', berternak: 'Berternak',
+    memancing: 'Memancing', komunikasi: 'Komunikasi'
+  };
+  function skillLevel(id) { return state.skills[id] ? state.skills[id].level : 1; }
+  function skillEffects(id) {
+    var lv = skillLevel(id), up = lv - 1;
+    if (id === 'bertani') return [
+      'Aksi tani sekali tekan: ' + farmPatternSize() + ' petak',
+      'Peluang panen ganda +' + (up * 3) + '%',
+      'Harga jual hasil tanaman +' + (lv * 2) + '%',
+      'Biaya stamina tani -' + Math.min(30, up * 3) + '%'
+    ];
+    if (id === 'bertarung') return [
+      'Damage senjata +' + (up * 8) + '%',
+      'Peluang kritis x2 +' + (up * 2) + '%',
+      'Bantuan mini game boss: +' + Math.floor(up / 3) + ' panah/nyawa bantuan',
+      'Stamina kena pukul -' + (up * 3) + '%'
+    ];
+    if (id === 'berternak') return [
+      'Hati hewan naik +' + (up * 10) + '% lebih cepat',
+      'Peluang hasil ganda +' + (up * 3) + '%',
+      'Harga jual hasil ternak +' + (lv * 2) + '%',
+      lv >= 5 ? 'Produk istimewa Telur Emas/Susu Premium (harga 3x) bisa muncul'
+        : 'Produk istimewa terbuka di Lv5'
+    ];
+    if (id === 'memancing') return [
+      'Ikan menggigit -' + (up * 5) + '% waktu tunggu',
+      'Peluang ikan langka +' + (up * 2) + '%',
+      'Harga jual ikan +' + (lv * 2) + '%',
+      lv >= 6 ? 'Tangkapan ganda bisa terjadi' : 'Tangkapan ganda terbuka di Lv6'
+    ];
+    return [
+      'Hati pertemanan +' + (up * 5) + '%',
+      'Harga beli toko -' + Math.min(10, up) + '%',
+      'Peluang bonus uang misi +25% sebesar ' + (up * 2) + '%',
+      'Dialog khusus warga terbuka di Lv3/6/9' + (lv >= 3 ? ' (aktif)' : '')
+    ];
   }
-  function unlockEncEntry(id) {
-    var entry = encEntryById(id);
-    if (!entry) return null;
-    var enc = ensureEnc();
-    var before = encPiecesOf(enc, entry);
-    if (before >= entry.fields.length) return null;
-    var after = before + 1;
-    if (after >= entry.fields.length) {
-      if (enc.unlocked.indexOf(id) < 0) enc.unlocked.push(id);
-      delete enc.pieces[id];
-    } else {
-      enc.pieces[id] = after;
+  function skillSummary() {
+    return Object.keys(SKILL_NAMES).map(function (id) {
+      var sk = state.skills[id];
+      return {
+        id: id, name: SKILL_NAMES[id], level: sk.level, xp: sk.xp,
+        xpNext: sk.level >= 10 ? 0 : 100 * sk.level,
+        effects: skillEffects(id)
+      };
+    });
+  }
+  function gainSkillXp(id, amount) {
+    var sk = state.skills[id];
+    if (!sk || amount <= 0) return;
+    sk.xp += amount;
+    while (sk.level < 10 && sk.xp >= 100 * sk.level) {
+      sk.xp -= 100 * sk.level;
+      sk.level += 1;
+      toast('Naik Level! Skill ' + SKILL_NAMES[id] + ' sekarang Lv' + sk.level +
+        '. Efek baru: ' + skillEffects(id).join('; ') + '.', 3000);
+      sfx('panen');
     }
-    state.money += ENC_PIECE_REWARD.money;
-    if (!state.skillsXp) state.skillsXp = { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 };
-    state.skillsXp.komunikasi = (state.skillsXp.komunikasi || 0) + ENC_PIECE_REWARD.xpKomunikasi;
-    var f = entry.fields[after - 1];
-    toast('📖 Ensiklopedia: ' + entry.name + ' (' + after + '/' + entry.fields.length + ') — ' + f.label + ': ' + f.value + ' · Hadiah Rp' + ENC_PIECE_REWARD.money, 4200);
-    if (after >= entry.fields.length) {
-      var meta = ENCYCLOPEDIA_INDEX[id];
-      var count = 0;
-      enc.unlocked.forEach(function (u) {
-        var m = ENCYCLOPEDIA_INDEX[u];
-        if (m && m.cat === meta.cat) count++;
-      });
-      var total = ENCYCLOPEDIA_TOTALS[meta.cat];
-      var catLabel = { karakter: 'Karakter', monster: 'Monster', bangunan: 'Bangunan' }[meta.cat];
-      if (count === ENC_MILESTONE_COUNT && enc.milestones.indexOf(meta.cat + ':10') < 0) {
-        enc.milestones.push(meta.cat + ':10');
-        state.money += ENC_MILESTONE_REWARD;
-        setTimeout(function () {
-          toast('🏅 Tonggak Ensiklopedia: ' + ENC_MILESTONE_COUNT + ' entri ' + catLabel + ' terkumpul! Bonus Rp' + ENC_MILESTONE_REWARD.toLocaleString('id-ID') + '.', 4600);
-        }, 900);
-      }
-      if (count >= total && enc.milestones.indexOf(meta.cat + ':lengkap') < 0) {
-        enc.milestones.push(meta.cat + ':lengkap');
-        state.money += ENC_COMPLETE_REWARD;
-        var souvenir = ENC_SOUVENIR[meta.cat];
-        addItem(souvenir, 1);
-        setTimeout(function () {
-          toast('🏆 Kategori ' + catLabel + ' LENGKAP! Bonus Rp' + ENC_COMPLETE_REWARD.toLocaleString('id-ID') + ' + ' + (ITEM_NAMES[souvenir] || souvenir) + ' masuk tas.', 5200);
-        }, 1800);
-      }
-    }
-    updateHUD();
+    if (sk.level >= 10) sk.xp = Math.min(sk.xp, 999);
     emitState();
-    return f.label + ': ' + f.value;
   }
-  function encyclopediaOnEnterMap(mapId) {
-    var list = ENC_MAP_UNLOCKS[mapId];
-    if (list) list.forEach(function (id) { unlockEncEntry(id); });
+  /* Ensiklopedia bertahap: info entri terbuka sedikit demi sedikit.
+     Tiap bubble topik "Tentang …" di dialog karakter (dan tiap kunjungan
+     langsung) membuka SATU potongan info berikutnya. Hadiah kecil per
+     potongan; tonggak dihitung dari entri yang terbuka penuh. */
+  function encEntry(entryId) {
+    var found = null;
+    ENCYCLOPEDIA.forEach(function (e) { if (e.id === entryId) found = e; });
+    return found;
   }
+  function unlockEncyclopedia(entryId) {
+    if (!state.encyclopedia) state.encyclopedia = { unlocked: {}, milestones: {} };
+    var entry = encEntry(entryId);
+    if (!entry) return null;
+    var before = encPieces(state.encyclopedia.unlocked, entry);
+    if (before >= entry.lines.length) return null;
+    var after = before + 1;
+    state.encyclopedia.unlocked[entryId] = after;
+    state.money += 75;
+    gainSkillXp('komunikasi', 3);
+    toast('Ensiklopedia: ' + entry.name + ' (' + after + '/' + entry.lines.length +
+      ') — ' + entry.lines[after - 1] + ' · Hadiah Rp75', 4200);
+    if (after >= entry.lines.length) {
+      var catEntries = ENCYCLOPEDIA.filter(function (e) { return e.category === entry.category; });
+      var opened = catEntries.filter(function (e) {
+        return encPieces(state.encyclopedia.unlocked, e) >= e.lines.length;
+      }).length;
+      var tenKey = entry.category + '-10';
+      if (opened >= 10 && !state.encyclopedia.milestones[tenKey]) {
+        state.encyclopedia.milestones[tenKey] = true;
+        state.money += 2500;
+        toast('Tonggak Ensiklopedia: 10 entri ' + entry.category + ' terbuka penuh — Hadiah Rp2.500', 3600);
+      }
+      var fullKey = entry.category + '-lengkap';
+      if (opened >= catEntries.length && !state.encyclopedia.milestones[fullKey]) {
+        state.encyclopedia.milestones[fullKey] = true;
+        state.money += 10000;
+        toast('Kategori ' + entry.category + ' lengkap! Hadiah Rp10.000 + ' +
+          ENC_MILESTONE_ITEMS[entry.category] + '.', 4200);
+      }
+    }
+    emitState(); updateHUD();
+    return entry.lines[after - 1];
+  }
+  function farmPatternSize() {
+    var lv = skillLevel('bertani');
+    return lv >= 10 ? 16 : lv >= 7 ? 9 : lv >= 5 ? 5 : lv >= 3 ? 3 : 1;
+  }
+  /* Harga akhir sesudah bonus skill: jual hasil tanaman/ternak/ikan naik,
+     beli di toko turun oleh Komunikasi. */
+  var CROP_ITEMS = { kangkung: true, bunga: true };
+  var ANIMAL_ITEMS = {
+    'telur-ayam': true, 'telur-bebek': true, 'susu-kambing': true,
+    'susu-sapi': true, 'telur-emas': true, 'susu-premium': true
+  };
+  var FISH_ITEMS = { ikan: true, 'ikan-langka': true };
+  function sellPriceWithSkill(itemId, base) {
+    var pct = 0;
+    if (CROP_ITEMS[itemId]) pct = skillLevel('bertani') * 2;
+    else if (ANIMAL_ITEMS[itemId]) pct = skillLevel('berternak') * 2;
+    else if (FISH_ITEMS[itemId]) pct = skillLevel('memancing') * 2;
+    return Math.round(base * (1 + pct / 100));
+  }
+  function buyPriceWithSkill(base) {
+    var off = Math.min(10, skillLevel('komunikasi') - 1);
+    return Math.max(1, Math.round(base * (1 - off / 100)));
+  }
+  var trackedQuestId = null;
+  try { trackedQuestId = localStorage.getItem('kebun-raka-tracked-quest'); } catch (e) { trackedQuestId = null; }
   var lastEmitSig = '';
   function emitState() {
     var payload = {
       inventory: state.inventory.map(function (it) { return { id: it.id, qty: it.qty }; }),
       friendship: Object.assign({}, state.friendship),
       quests: typeof questSummary === 'function' ? questSummary() : [],
-      money: state.money
+      money: state.money,
+      skills: skillSummary(),
+      minigameRecords: Object.assign({}, state.minigameRecords || {}),
+      encyclopedia: JSON.parse(JSON.stringify(state.encyclopedia || { unlocked: {}, milestones: {} })),
+      encyclopedia: Object.assign({}, (state.encyclopedia || {}).unlocked || {}),
+      recovered: typeof recoveredRegionCount === 'function' ? recoveredRegionCount() : 0
     };
     var sig = JSON.stringify(payload);
     if (sig !== lastEmitSig) {
       lastEmitSig = sig;
-      onEvent({ type: 'state', inventory: payload.inventory, friendship: payload.friendship, quests: payload.quests, money: payload.money });
+      onEvent({ type: 'state', inventory: payload.inventory, friendship: payload.friendship, quests: payload.quests, money: payload.money, skills: payload.skills, minigameRecords: payload.minigameRecords, encyclopedia: payload.encyclopedia, recovered: payload.recovered });
     }
   }
   var SECONDS_PER_GAME_HOUR = 20; /* 06.00-22.00 = sekitar 5 menit 20 detik */
@@ -182,8 +260,8 @@ export function initGame(opts) {
   container.appendChild(renderer.domElement);
 
   var scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xa8d8ee);
-  scene.fog = new THREE.Fog(0xa8d8ee, 38, 125);
+  scene.background = new THREE.Color(0xbae6fd);
+  scene.fog = new THREE.Fog(0xcfe8d8, 42, 150);
 
   var camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 240);
   var originalAssetsHandle = mountOriginalAssets(renderer, scene, camera);
@@ -282,21 +360,18 @@ export function initGame(opts) {
     OCCLUDERS.push({ group: group, x: x, z: z, halfW: halfW, halfD: halfD, mats: mats, fade: 1 });
   }
   function occluderBlocked(box, targets) {
+    /* Kamera dari selatan: bangunan hanya memudar bila Raka benar-benar
+       di belakangnya (sisi utara), bukan saat ia di depan halaman. */
     for (var i = 0; i < targets.length; i++) {
       var t = targets[i];
       if (Math.abs(t.x - box.x) < box.halfW - 0.1 &&
-          t.z < box.z + box.halfD - 0.15 &&
+          t.z < box.z - box.halfD + 0.9 &&
           t.z > box.z - box.halfD - 2.8) return true;
     }
     return false;
   }
   function updateOccluders(dt) {
     var targets = [{ x: player.x, z: player.z }];
-    NPCS.forEach(function (npc) {
-      if (Math.hypot(npc.pos.x - player.x, npc.pos.z - player.z) < 9) {
-        targets.push({ x: npc.pos.x, z: npc.pos.z });
-      }
-    });
     OCCLUDERS.forEach(function (occ) {
       var target = occluderBlocked(occ, targets) ? 0.3 : 1;
       occ.fade += (target - occ.fade) * Math.min(1, dt * 7);
@@ -322,9 +397,8 @@ export function initGame(opts) {
     world.add(ground);
     return ground;
   }
-  /* Tanah dipisah mengikuti zona render: kebun saja di sini; taman,
-     rumah sultan, dan jalan dibuat pada bagian dunia kampung. */
-  zoneGround(84, 31, 0, -2.25, 0);
+  /* Tanah tiap map dibuat dari deskripsi route modulnya (dimensi
+     persis terkunci) saat map itu dipasang. Lihat buildRouteGround. */
 
   /* Bukit, awan, dan pohon latar memakai RollingHills, SkyDome, dan
      ParkTree asli dari OriginalAssets. Fungsi ini hanya penanda posisi lama. */
@@ -630,7 +704,7 @@ export function initGame(opts) {
       targetX: data.x, targetZ: data.z,
       pause: 1 + (animalActors.length % 5) * 0.7,
       phase: animalActors.length * 1.37,
-      moving: false
+      moving: false, speedNow: 0, turnLean: 0, seed: animalActors.length * 1.73 + 0.6
     };
     animalActors.push(actor);
     assetBridge.animalsVersion += 1;
@@ -700,7 +774,8 @@ export function initGame(opts) {
             if (!collide(d.x, nz2, a)) d.z = nz2; else a.vel.z = 0;
             var speedNow = Math.hypot(a.vel.x, a.vel.z);
             a.moving = speedNow > 0.03;
-            a.phase += dt * speedNow * (d.kind === 'ayam' || d.kind === 'bebek' ? 22 : 15);
+            a.phase += dt * (2 + speedNow * ((d.kind === 'ayam' || d.kind === 'bebek') ? 8 : 6));
+            a.speedNow = speedNow;
             if (speedNow > 0.03) {
               var want = Math.atan2(a.vel.x, a.vel.z);
               var diff = want - a.root.rotation.y;
@@ -720,8 +795,16 @@ export function initGame(opts) {
           a.moving = true;
         }
       }
-      var bob = a.moving && !reducedMotion ? Math.abs(Math.sin(a.phase)) * 0.035 : 0;
-      a.root.position.set(d.x, bob, d.z);
+      if (!a.moving) a.speedNow = a.vel ? Math.hypot(a.vel.x, a.vel.z) : 0;
+      var animalAngleDelta = a.root.rotation.y -
+        (a._lastAngle == null ? a.root.rotation.y : a._lastAngle);
+      while (animalAngleDelta > Math.PI) animalAngleDelta -= Math.PI * 2;
+      while (animalAngleDelta < -Math.PI) animalAngleDelta += Math.PI * 2;
+      a._lastAngle = a.root.rotation.y;
+      var animalTurnTarget = dt > 0
+        ? Math.max(-1, Math.min(1, animalAngleDelta / dt / 2.4)) : 0;
+      a.turnLean += (animalTurnTarget - a.turnLean) * (1 - Math.exp(-7 * dt));
+      a.root.position.set(d.x, 0, d.z);
       if (nearPlayer && !a.moving) {
         var face = Math.atan2(player.x - d.x, player.z - d.z);
         var fd = face - a.root.rotation.y;
@@ -768,7 +851,9 @@ export function initGame(opts) {
     if (itemQty('pakan-ternak') <= 0) return false;
     removeItem('pakan-ternak', 1);
     a.data.lastFedDay = state.day;
-    a.data.hearts = Math.min(10, a.data.hearts + 1);
+    a.data.hearts = Math.min(10, a.data.hearts + 1 +
+      (Math.random() * 100 < (skillLevel('berternak') - 1) * 10 ? 1 : 0));
+    gainSkillXp('berternak', 8);
     player.actionAnim = 1;
     burst(a.data.x, 0.85, a.data.z, 0xfda4af, 12, 1.1, 1.5);
     sfx('panen');
@@ -784,13 +869,25 @@ export function initGame(opts) {
         sfx('salah');
         return;
       }
-      addItem(info.product, 1);
+      var productQty = Math.random() * 100 < (skillLevel('berternak') - 1) * 3 ? 2 : 1;
+      addItem(info.product, productQty);
+      var specialChance = skillLevel('berternak') >= 10 ? 20
+        : skillLevel('berternak') >= 8 ? 15 : skillLevel('berternak') >= 5 ? 10 : 0;
+      var specialItem = null;
+      if (specialChance && Math.random() * 100 < specialChance) {
+        specialItem = (a.data.kind === 'ayam' || a.data.kind === 'bebek')
+          ? 'telur-emas' : 'susu-premium';
+        addItem(specialItem, 1);
+      }
+      gainSkillXp('berternak', 15);
       a.data.productReady = false;
       a.data.nextProductDay = state.day + info.interval;
       player.actionAnim = 1;
       burst(a.data.x, 0.9, a.data.z, 0xffd93b, 14, 1.2, 1.6);
       sfx('panen');
-      toast('Dapat 1 ' + ITEM_NAMES[info.product] + ' dari ' + a.data.name + ', masuk tas. Hasil berikutnya hari ke-' + a.data.nextProductDay + '.', 4000);
+      toast('Dapat ' + productQty + ' ' + ITEM_NAMES[info.product] +
+        (specialItem ? ' dan 1 ' + ITEM_NAMES[specialItem] + ' istimewa' : '') +
+        ' dari ' + a.data.name + ', masuk tas. Hasil berikutnya hari ke-' + a.data.nextProductDay + '.', 3000);
       emitState(); updateHUD(); updatePrompt();
       return;
     }
@@ -800,7 +897,9 @@ export function initGame(opts) {
     }
     if (a.data.lastPettedDay !== state.day) {
       a.data.lastPettedDay = state.day;
-      a.data.hearts = Math.min(10, a.data.hearts + 1);
+      a.data.hearts = Math.min(10, a.data.hearts + 1 +
+        (Math.random() * 100 < (skillLevel('berternak') - 1) * 10 ? 1 : 0));
+      gainSkillXp('berternak', 5);
       player.actionAnim = 1;
       burst(a.data.x, 0.85, a.data.z, 0xfda4af, 10, 1.0, 1.4);
       sfx('bicara');
@@ -921,7 +1020,7 @@ export function initGame(opts) {
   })();
 
   /* ================= Petak tanaman 6x6 ================= */
-  var TILE = 1.06, GRID = 6;
+  var TILE = 1, GRID = 6; /* petak 1x1 unit (referensi Stardew Valley) */
   var GRID_X0 = -((GRID - 1) * TILE) / 2;   /* -2.65 */
   var GRID_Z0 = 2.15;
   var PLOT_COLS = {
@@ -1229,7 +1328,7 @@ export function initGame(opts) {
     hook.rotation.y = Math.PI / 2;
     nenek.armR.rotation.x = -0.35;
   })();
-  var NENEK_POS = { x: -7.95, z: -3.15 }; /* lantai teras terbuka: jauh dari tiang (-7.45,-3.4), pot (-6.7,-3.8), bangku, dan dinding */
+  var NENEK_POS = { x: -8.75, z: -3.2 }; /* lantai teras terbuka: jauh dari tiang (-7.45,-3.4), pot (-6.7,-3.8), bangku, dan dinding */
   nenek.root.position.set(NENEK_POS.x, 0.35, NENEK_POS.z); /* di atas lantai teras */
   nenek.root.rotation.y = 0.35;
   world.add(nenek.root);
@@ -1263,7 +1362,7 @@ export function initGame(opts) {
   var NPCS = [
     { id: 'kakek', name: 'Kakek Tono', person: kakek, pos: KAKEK_POS, gift: 'kangkung' },
     { id: 'nadia', name: 'Nadia', person: nadia, pos: { x: 8.2, z: 0.2 }, gift: 'bunga' },
-    { id: 'nenek', name: 'Nenek Aminah', person: nenek, pos: NENEK_POS, gift: 'bunga' },
+    { id: 'nenek', name: 'Nenek Aminah', person: nenek, pos: NENEK_POS, gift: 'bunga', baseY: 0.35 },
     { id: 'kevin', name: 'Kevin', person: kevin, pos: KEVIN_POS, gift: 'kangkung' }
   ];
   nadia.root.position.set(NPCS[1].pos.x, 0, NPCS[1].pos.z);
@@ -1304,14 +1403,30 @@ export function initGame(opts) {
     kelontong: ['jalurKelontong']
   };
   var NADIA_STROLL = {
-    kebun: [{ x: 8.2, z: 0.2 }, { x: 6.05, z: 1.2 }],
-    taman: [{ x: 6.4, z: 24.9 }, { x: 6.4, z: 27.2 }],
+    kebun: [{ x: 8.2, z: 0.2 }, { x: 6.05, z: 1.2 }, { x: 4.8, z: 3.4 }, { x: 6.8, z: 5.2 }],
+    taman: [
+      { x: -0.35, z: 27.4 }, { x: -0.35, z: 20.85 }, { x: 2.9, z: 18.8 },
+      { x: 3.7, z: 23 }, { x: 2.9, z: 27.4 }, { x: -3.4, z: 27.4 },
+      { x: -3.9, z: 23 }
+    ],
     kelontong: [{ x: -27.9, z: 41.6 }, { x: -27.9, z: 40.6 }],
     rumah: [{ x: -12.3, z: 33.2 }, { x: -12.3, z: 31.8 }]
   };
+  var NADIA_LOOK = {
+    kebun: { x: 0.6, z: -0.4 }, taman: { x: -0.35, z: 23 },
+    kelontong: { x: -25.2, z: 39.2 }, rumah: { x: -14.4, z: 32.5 }
+  };
+  /* Bangku utara plaza: Nadia mendekat dari depan, duduk di kursinya,
+     lalu berdiri lagi ke titik depan sebelum lanjut berjalan. */
+  var NADIA_BENCH = {
+    approach: { x: -0.35, z: 20.85 },
+    seat: { x: -0.35, z: 19.98 },
+    facing: 0
+  };
   var nadiaWalk = {
     zone: null, route: [], nextNode: null, strollTarget: 1,
-    pause: 0, phase: 0, moving: false
+    pause: 0, phase: 0, moving: false,
+    sitState: 'none', sitTimer: 0
   };
   function nadiaScheduleZone() {
     if (state.minutes < 10 * 60) return 'kebun';
@@ -1399,6 +1514,8 @@ export function initGame(opts) {
     nadiaWalk.strollTarget = 1;
     nadiaWalk.pause = 1.2;
     nadiaWalk.moving = false;
+    nadiaWalk.sitState = 'none';
+    nadiaWalk.sitTimer = 0;
   }
   function nearNpc() {
     var best = null, bestD = 1.95;
@@ -1427,11 +1544,6 @@ export function initGame(opts) {
   var EXTRA_TALK = []; /* papan pengumuman + pintu rumah yang bisa diketuk */
   var INTERIORS = [];
 
-  /* Tanah rumput per zona render, tanpa celah di batas zona. */
-  zoneGround(50.5, 23.3, -14.75, 25.15, -0.01); /* Taman + Rumah Warga */
-  zoneGround(29.5, 23.3, 25.25, 25.15, -0.01);  /* Rumah Sultan */
-  zoneGround(40, 21.2, -20, 47.4, -0.02);       /* Jalan Kampung barat */
-  zoneGround(40, 21.2, 20, 47.4, -0.02);        /* Jalan Kampung timur + gerbang */
 
   function flatBox(w, d, color, x, z, y) {
     var m = box(w, 0.05, d, color, x, y || 0.025, z, world, 0.98);
@@ -1451,7 +1563,7 @@ export function initGame(opts) {
   [16.2, 20.8, 25.4, 30, 34.6].forEach(function (doorZ) {
     flatBox(1.9, 1.7, 0xd9c49a, -11.8, doorZ);   /* spur ke tiap pintu warga */
   });
-  flatBox(32, 1.7, 0xd9c49a, -1.2, 12.5);     /* jalur selatan kebun ke wilayah barat/timur */
+  flatBox(46, 1.7, 0xd9c49a, 5.8, 12.5);      /* jalur selatan kebun ke wilayah barat/timur, sampai area timur Kebun */
   flatBox(1.7, 11, 0xd9c49a, -14.8, 7);          /* Gua Seribu Sayap */
   flatBox(1.7, 20.8, 0xd9c49a, 14.8, 2.1);       /* Gua Mata Satu + Tebing Batu Karang */
 
@@ -1470,6 +1582,9 @@ export function initGame(opts) {
       ? { x: b[0], z: b[1], w: 1.8, d: 0.7 }
       : { x: b[0], z: b[1], w: 1.5, d: 1.0 });
   });
+  /* Petak bunga area timur Kebun (di kanan gerbang, dalam 60x50). */
+  BUILDINGS.push({ x: 20.8, z: 6.2, w: 3.5, d: 1.4 });
+  BUILDINGS.push({ x: 24, z: 9.6, w: 3.1, d: 1.3 });
   ASSET_FLOWER_BEDS.forEach(function (fb) {
     if (fb[1] < 13.5) return; /* bed kebun sudah di FLOWER_BEDS */
     BUILDINGS.push({ x: fb[0], z: fb[1], w: fb[2] + 0.1, d: fb[3] + 0.1 });
@@ -1587,84 +1702,163 @@ export function initGame(opts) {
     lines: ['Tidak ada jawaban.']
   });
 
-  /* rumah sultan di timur taman */
+  /* Kawasan Sultan: rumah terbesar di game + taman pribadi besar
+     berdekorasi permata. Koridor gerbang barat-timur z=23 selalu bersih. */
   (function buildSultanHouse() {
-    var g = new THREE.Group(); g.position.set(17.8, 0, 23); world.add(g);
-    box(6.2, 3.8, 4.8, 0xf7ead1, 0, 1.9, 0, g, 0.9);
-    box(6.6, 0.3, 5.2, 0x8a6d3b, 0, 3.95, 0, g, 0.85);
+    var g = new THREE.Group(); g.position.set(20, 0, 23); world.add(g);
+    /* rumah utama dua tingkat terasa: badan 9 x 6, tinggi 5,4 */
+    box(9, 5.4, 6, 0xf7ead1, 0, 2.7, 0, g, 0.9);
+    box(9.5, 0.35, 6.5, 0xd4af37, 0, 5.55, 0, g, 0.6);          /* lis emas */
+    box(9.3, 0.22, 6.3, 0xd4af37, 0, 2.75, 0, g, 0.6);          /* pemisah lantai emas */
     var roofShape = new THREE.Shape();
-    roofShape.moveTo(-3.55, 0); roofShape.lineTo(3.55, 0); roofShape.lineTo(0, 1.55); roofShape.closePath();
-    var roof = mesh(new THREE.ExtrudeGeometry(roofShape, { depth: 5.4, bevelEnabled: false }),
-      mat(0x5c4630, 0.88), 0, 4.05, -2.7, g);
+    roofShape.moveTo(-5.1, 0); roofShape.lineTo(5.1, 0); roofShape.lineTo(0, 2.3); roofShape.closePath();
+    var roof = mesh(new THREE.ExtrudeGeometry(roofShape, { depth: 6.8, bevelEnabled: false }),
+      mat(0x7c2d3e, 0.85), 0, 5.7, -3.4, g);
     roof.castShadow = true;
-    /* pilar teras menghadap barat */
-    [-2.2, -0.75, 0.75, 2.2].forEach(function (dz) {
-      cyl(0.15, 0.17, 2.9, 0xffffff, -3.55, 1.45, dz, g, 14);
+    ball(0.32, 0xd4af37, 0, 8.25, 0, g, 0.35);                  /* bola emas bubungan */
+    /* teras berpilar menghadap barat */
+    [-2.6, -1.3, 1.3, 2.6].forEach(function (dz) {
+      cyl(0.18, 0.2, 3.6, 0xffffff, -5.1, 1.8, dz, g, 14);
+      ball(0.16, 0xd4af37, -5.1, 3.72, dz, g, 0.35);
     });
-    box(1.0, 0.2, 5.0, 0x8a6d3b, -3.55, 3.0, 0, g, 0.85);
-    box(0.1, 2.1, 1.15, 0x4a2f14, -3.13, 1.05, 0, g);
-    ball(0.06, 0xf2b04a, -3.22, 1.05, 0.38, g, 0.35);
-    [-1.9, 1.9].forEach(function (dz) {
-      [1.45, 2.9].forEach(function (wy) {
-        var win = box(0.08, 0.9, 1.05, 0xffd98a, -3.13, wy, dz, g, 0.3);
+    box(1.3, 0.24, 6.2, 0x8a6d3b, -5.1, 3.85, 0, g, 0.85);
+    box(1.5, 0.18, 6.4, 0xe8dcc0, -5.1, 0.09, 0, g, 0.9);       /* lantai teras */
+    box(0.12, 2.7, 1.5, 0x4a2f14, -4.53, 1.35, 0, g);           /* pintu utama */
+    ball(0.07, 0xf2b04a, -4.62, 1.35, 0.5, g, 0.35);
+    [-2.2, 2.2].forEach(function (dz) {
+      [1.6, 4.1].forEach(function (wy) {
+        var win = box(0.08, 1.15, 1.3, 0xffd98a, -4.53, wy, dz, g, 0.3);
         win.material = new THREE.MeshStandardMaterial({
-          color: 0xffd98a, emissive: 0xffb84d, emissiveIntensity: 0.45, roughness: 0.3
+          color: 0xffd98a, emissive: 0xffb84d, emissiveIntensity: 0.5, roughness: 0.3
         });
       });
     });
-    signBoard('RUMAH SULTAN', 2.6, -3.25, 3.55, 0, g).rotation.y = -Math.PI / 2;
-    signBoard('RUMAH SULTAN', 2.6, -1.5, 2.15, 2.48, g);
-    BUILDINGS.push({ x: 17.8, z: 23, w: 6.2, d: 4.8 });
-    /* pagar halaman */
-    for (var fz = 19.4; fz <= 26.6; fz += 0.9) {
-      if (Math.abs(fz - 23) < 1.1) continue;
-      box(0.09, 0.95, 0.09, 0x8a6d3b, 13.8, 0.47, fz, world);
+    signBoard('RUMAH SULTAN', 3.2, -4.7, 4.6, 0, g).rotation.y = -Math.PI / 2;
+    BUILDINGS.push({ x: 20, z: 23, w: 9, d: 6 });
+    registerOccluder(g, 20, 23, 4.9, 3.4);
+    /* pagar halaman, celah gerbang lebar 3,2 di z=23 */
+    for (var fz = 16.5; fz <= 29.5; fz += 0.9) {
+      if (Math.abs(fz - 23) < 1.7) continue;
+      box(0.09, 0.95, 0.09, 0xd4af37, 13.8, 0.47, fz, world, 0.6);
     }
-    box(0.06, 0.09, 2.7, 0xa67c52, 13.8, 0.82, 20.65, world);
-    box(0.06, 0.09, 2.7, 0xa67c52, 13.8, 0.82, 25.35, world);
-    BUILDINGS.push({ x: 13.8, z: 20.65, w: 0.18, d: 2.2 });
-    BUILDINGS.push({ x: 13.8, z: 25.35, w: 0.18, d: 2.2 });
-    registerOccluder(g, 17.8, 23, 3.5, 2.7);
-    /* Halaman luas + taman pribadi + gudang + kebun kecil Kevin +
-       gerbang timur ke Gua Mata Satu: semua berjarak >= 0,5. */
-    flatBox(9.5, 12.5, 0xe8dcc0, 19.2, 23, 0.03); /* halaman */
-    var tamanPribadi = box(2.6, 0.35, 1.1, 0x5c4630, 20.3, 0.18, 18.6, world, 0.95);
-    tamanPribadi.castShadow = false;
-    [-0.9, -0.3, 0.3, 0.9].forEach(function (dx, i) {
-      ball(0.22, [0xf43f5e, 0xfacc15, 0xec4899, 0xffffff][i], 20.3 + dx, 0.48, 18.6, world, 0.8);
+    box(0.06, 0.09, 4.6, 0xa67c52, 13.8, 0.82, 18.9, world);
+    box(0.06, 0.09, 4.6, 0xa67c52, 13.8, 0.82, 27.1, world);
+    BUILDINGS.push({ x: 13.8, z: 18.9, w: 0.18, d: 4.6 });
+    BUILDINGS.push({ x: 13.8, z: 27.1, w: 0.18, d: 4.6 });
+    [-1.8, 1.8].forEach(function (dz) {                          /* tiang gerbang emas */
+      cyl(0.16, 0.18, 2.6, 0xffffff, 13.8, 1.3, 23 + dz, world, 12);
+      ball(0.24, 0xd4af37, 13.8, 2.8, 23 + dz, world, 0.35);
     });
-    signBoard('TAMAN PRIBADI', 2.0, 20.3, 1.05, 17.85, world);
-    box(1.3, 1.5, 1.1, 0x9c7a52, 22.35, 0.75, 20.3, world, 0.9);       /* gudang */
-    var gudangRoof = box(1.6, 0.12, 1.4, 0x5d7a52, 22.35, 1.58, 20.3, world, 0.9);
-    gudangRoof.rotation.z = 0.08;
-    signBoard('GUDANG SULTAN', 1.9, 22.35, 1.15, 20.95, world);
-    var kebunKevin = box(2.6, 0.3, 1.1, 0x6b4a2f, 20.3, 0.15, 26.7, world, 0.95);
-    kebunKevin.castShadow = false;
-    [-0.85, 0, 0.85].forEach(function (dx) {
-      ball(0.26, 0x3fae52, 20.3 + dx, 0.42, 26.7, world, 0.85);
+    flatBox(16, 17, 0xe8dcc0, 21.5, 23, 0.03);                  /* halaman luas */
+    flatBox(10, 2.2, 0xd9c49a, 18.5, 23, 0.045);                /* jalan gerbang ke teras */
+    /* ===== Taman pribadi besar (utara): pola bunga, air mancur,
+       gazebo, pagar tanaman bentuk, lentera, permata ===== */
+    var gemCols = [0xe11d63, 0x2563eb, 0x10b981, 0xa855f7, 0xf59e0b, 0x06b6d4];
+    function gem(x, z, scale, colIdx) {
+      var crystal = mesh(new THREE.OctahedronGeometry(0.32 * scale),
+        new THREE.MeshStandardMaterial({
+          color: gemCols[colIdx % gemCols.length],
+          emissive: gemCols[colIdx % gemCols.length], emissiveIntensity: 0.55,
+          roughness: 0.15, metalness: 0.2
+        }), x, 0.55 * scale, z, world);
+      crystal.castShadow = true;
+      cyl(0.2 * scale, 0.26 * scale, 0.22, 0xd4af37, x, 0.11, z, world, 10);
+      CIRCLE_COLLIDERS.push({ x: x, z: z, r: 0.34 * scale });
+    }
+    function flowerBed(cx, cz, w, d, colA, colB) {
+      var bed = box(w, 0.32, d, 0x5c4630, cx, 0.16, cz, world, 0.95);
+      bed.castShadow = false;
+      var nx = Math.max(2, Math.round(w / 0.55)), nz = Math.max(1, Math.round(d / 0.55));
+      for (var ix = 0; ix < nx; ix++) for (var iz = 0; iz < nz; iz++) {
+        ball(0.17, (ix + iz) % 2 ? colA : colB,
+          cx - w / 2 + (ix + 0.5) * (w / nx), 0.45,
+          cz - d / 2 + (iz + 0.5) * (d / nz), world, 0.8);
+      }
+      BUILDINGS.push({ x: cx, z: cz, w: w + 0.1, d: d + 0.1 });
+    }
+    flowerBed(17.5, 16.5, 4.4, 1.5, 0xf43f5e, 0xffffff);
+    flowerBed(17.5, 18.8, 4.4, 1.3, 0xa855f7, 0xfacc15);
+    flowerBed(24.5, 19.4, 3.6, 1.5, 0xec4899, 0x06b6d4);
+    signBoard('TAMAN PRIBADI', 2.4, 17.5, 1.15, 15.6, world);
+    /* air mancur hias */
+    cyl(1.15, 1.3, 0.5, 0xe8dcc0, 23.5, 0.25, 16.6, world, 20);
+    var fountainWater = cyl(1.0, 1.0, 0.12, 0x38bdf8, 23.5, 0.52, 16.6, world, 20);
+    fountainWater.material = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.35, roughness: 0.2
     });
-    signBoard('KEBUN KEVIN', 1.9, 20.3, 1.0, 27.45, world);
-    box(0.55, 0.12, 1.75, 0x8a6844, 21.9, 0.5, 23.9, world, 0.9);     /* bangku halaman */
-    box(0.1, 0.5, 1.75, 0x74552f, 22.15, 0.75, 23.9, world, 0.9);
-    [-1.2, 1.2].forEach(function (dz) {                              /* gerbang timur */
-      box(0.4, 3.0, 0.4, 0x8a6d3b, 23.6, 1.5, 23 + dz, world, 0.9);
-      ball(0.28, 0xc8643c, 23.6, 3.2, 23 + dz, world, 0.8);
+    cyl(0.14, 0.2, 1.1, 0xd4af37, 23.5, 0.95, 16.6, world, 12);
+    ball(0.3, 0x38bdf8, 23.5, 1.7, 16.6, world, 0.3);
+    CIRCLE_COLLIDERS.push({ x: 23.5, z: 16.6, r: 1.35 });
+    /* gazebo */
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (o) {
+      cyl(0.09, 0.09, 2.2, 0xffffff, 27.5 + o[0], 1.1, 17.5 + o[1], world, 10);
     });
-    box(0.35, 0.3, 2.9, 0xa44a2e, 23.6, 2.95, 23, world, 0.88);
-    signBoard('GUA MATA SATU', 2.4, 23.6, 2.45, 23, world).rotation.y = -Math.PI / 2;
-    BUILDINGS.push({ x: 20.3, z: 18.6, w: 2.7, d: 1.2 });
-    BUILDINGS.push({ x: 22.35, z: 20.3, w: 1.4, d: 1.2 });
-    BUILDINGS.push({ x: 20.3, z: 26.7, w: 2.7, d: 1.2 });
-    BUILDINGS.push({ x: 21.9, z: 23.9, w: 0.7, d: 1.85 });
-    CIRCLE_COLLIDERS.push({ x: 23.6, z: 21.8, r: 0.3 }, { x: 23.6, z: 24.2, r: 0.3 });
+    var gazeboRoof = mesh(new THREE.ConeGeometry(1.9, 1.1, 8), mat(0x7c2d3e, 0.85), 27.5, 2.75, 17.5, world);
+    gazeboRoof.castShadow = true;
+    ball(0.18, 0xd4af37, 27.5, 3.45, 17.5, world, 0.35);
+    box(1.6, 0.45, 0.6, 0x8a6844, 27.5, 0.45, 17.5, world, 0.9);
+    BUILDINGS.push({ x: 27.5, z: 17.5, w: 2.3, d: 2.3 });
+    /* pagar tanaman bentuk + lentera + permata taman */
+    [[15.2, 15.2], [20.5, 15.2], [26, 20.6], [15.2, 30.6]].forEach(function (pt) {
+      var hedge = ball(0.62, 0x2f7d3a, pt[0], 0.62, pt[1], world, 0.9);
+      hedge.scale.y = 1.15;
+      CIRCLE_COLLIDERS.push({ x: pt[0], z: pt[1], r: 0.62 });
+    });
+    [[14.6, 21.2], [14.6, 24.8], [22.5, 21.2], [22.5, 24.8]].forEach(function (pt) {
+      cyl(0.05, 0.05, 1.5, 0x374151, pt[0], 0.75, pt[1], world, 8);
+      var lamp = ball(0.17, 0xffd98a, pt[0], 1.62, pt[1], world, 0.3);
+      lamp.material = new THREE.MeshStandardMaterial({
+        color: 0xffd98a, emissive: 0xffb84d, emissiveIntensity: 0.8, roughness: 0.3
+      });
+      CIRCLE_COLLIDERS.push({ x: pt[0], z: pt[1], r: 0.16 });
+    });
+    gem(15.6, 17.8, 1.3, 0); gem(20.2, 17.8, 1.1, 1); gem(26.2, 15.4, 1.4, 3);
+    gem(21.8, 20.9, 0.9, 2); gem(29.2, 25.6, 1.5, 5);
+    /* patung emas */
+    box(0.7, 0.9, 0.7, 0xe8dcc0, 28.6, 0.45, 20.2, world, 0.9);
+    ball(0.42, 0xd4af37, 28.6, 1.55, 20.2, world, 0.3);
+    cyl(0.16, 0.3, 0.7, 0xd4af37, 28.6, 1.05, 20.2, world, 12);
+    BUILDINGS.push({ x: 28.6, z: 20.2, w: 0.8, d: 0.8 });
+    /* gudang nyata */
+    box(2.6, 2.2, 2.2, 0x9c7a52, 26.5, 1.1, 26.8, world, 0.9);
+    var gudangRoof = box(3.0, 0.18, 2.6, 0x5d7a52, 26.5, 2.32, 26.8, world, 0.9);
+    gudangRoof.rotation.z = 0.06;
+    box(0.9, 1.6, 0.1, 0x4a2f14, 26.5, 0.8, 25.65, world);
+    signBoard('GUDANG SULTAN', 2.2, 26.5, 1.95, 25.6, world);
+    BUILDINGS.push({ x: 26.5, z: 26.8, w: 2.7, d: 2.3 });
+    /* kolam hias selatan */
+    var pond = cyl(1.5, 1.5, 0.16, 0x38bdf8, 22.5, 0.1, 29.5, world, 24);
+    pond.material = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.3, roughness: 0.2
+    });
+    CIRCLE_COLLIDERS.push({ x: 22.5, z: 29.5, r: 1.55 });
+    gem(20.4, 29.5, 1.0, 1); gem(24.6, 29.5, 1.0, 0);
+    /* kebun Kevin: petak tanam sungguhan berbaris */
+    [27.4, 29.1].forEach(function (rz) {
+      var bed = box(4.2, 0.3, 1.1, 0x6b4a2f, 17.2, 0.15, rz, world, 0.95);
+      bed.castShadow = false;
+      for (var kx = 0; kx < 6; kx++) {
+        ball(0.24, kx % 2 ? 0x3fae52 : 0x63d06e, 15.5 + kx * 0.68, 0.45, rz, world, 0.85);
+      }
+      BUILDINGS.push({ x: 17.2, z: rz, w: 4.3, d: 1.2 });
+    });
+    signBoard('KEBUN KEVIN', 2.2, 17.2, 1.05, 30.1, world);
+    /* gerbang timur ke Gua Mata Satu */
+    [-1.2, 1.2].forEach(function (dz) {
+      box(0.4, 3.0, 0.4, 0x8a6d3b, 26.5, 1.5, 23 + dz, world, 0.9);
+      ball(0.28, 0xc8643c, 26.5, 3.2, 23 + dz, world, 0.8);
+    });
+    box(0.35, 0.3, 2.9, 0xa44a2e, 26.5, 2.95, 23, world, 0.88);
+    signBoard('GUA MATA SATU', 2.4, 26.5, 2.45, 23, world).rotation.y = -Math.PI / 2;
+    CIRCLE_COLLIDERS.push({ x: 26.5, z: 21.8, r: 0.3 }, { x: 26.5, z: 24.2, r: 0.3 });
   })();
   EXTRA_TALK.push({
-    id: 'hendra', name: 'Pak Hendra', pos: { x: 14.2, z: 23.55 }, gift: 'kangkung', knock: true,
+    id: 'hendra', name: 'Pak Hendra', pos: { x: 14.9, z: 25.4 }, gift: 'kangkung', knock: true,
     lines: ['Oh, cucu Pak Tono. Kevin cerita kamu serius mengurus kebun itu.',
       'Tanah di bukit itu nilainya tinggi, Nak. Tapi saya hormati keputusan kakekmu... untuk sekarang.']
   });
   EXTRA_TALK.push({
-    id: 'clara', name: 'Bu Clara', pos: { x: 14.2, z: 22.45 }, gift: 'bunga', knock: true,
+    id: 'clara', name: 'Bu Clara', pos: { x: 15.1, z: 19.9 }, gift: 'bunga', knock: true,
     lines: ['Halo Raka. Kevin itu sebenarnya senang kamu kembali, cuma gengsinya besar.',
       'Dulu kalian bertiga tidak terpisahkan di pohon rambutan itu.']
   });
@@ -2409,11 +2603,15 @@ export function initGame(opts) {
     return info ? info.def : null;
   }
   var attackCooldown = 0;
+  var fishingUntil = 0;
   var playerInvuln = 0;
   var pendingBossGame = null;
   function weaponDamage() {
     if (!state.weapon || itemQty(state.weapon) <= 0) return 0;
-    return state.weapon === 'palu' ? 2 : 1;
+    var base = state.weapon === 'palu' ? 2 : 1;
+    var dmg = base * (1 + (skillLevel('bertarung') - 1) * 0.08);
+    if (Math.random() * 100 < (skillLevel('bertarung') - 1) * 2) dmg *= 2;
+    return Math.round(dmg * 10) / 10;
   }
   function updateWeaponToolbar() {
     var bar = document.getElementById('weapon-toolbar');
@@ -2556,7 +2754,7 @@ export function initGame(opts) {
     }
     if (hit.type === 'exit') {
       if (def.id === 'gua-mata') {
-        fadeTeleport('rumah-sultan', 22.7, 23, -Math.PI / 2);
+        fadeTeleport('rumah-sultan', 25.2, 23, -Math.PI / 2);
       } else {
         fadeTeleport(mapIdForPoint(def.entrance.x, def.entrance.z),
           def.entrance.x, def.entrance.z + 0.85, 0);
@@ -2583,7 +2781,7 @@ export function initGame(opts) {
     }
     if (hit.type === 'minion') {
       if (rs.status === 'terganggu') {
-        toast('Misi wilayah ' + def.name + ' belum diambil. Bicara dengan ' + def.bossName + ' atau kembali ke pintu wilayah lalu tekan Ambil Misi.', 5600);
+        toast('Misi wilayah ' + def.name + ' belum diambil. Bicara dengan ' + def.bossName + ' atau kembali ke pintu wilayah lalu jawab Siap, aku bantu.', 5600);
         return;
       }
       var damage = weaponDamage();
@@ -2601,6 +2799,8 @@ export function initGame(opts) {
       sfx(state.weapon === 'palu' ? 'cangkul' : 'panen');
       if (m.hp <= 0) {
         rs.minionsDefeated = Math.min(4, rs.minionsDefeated + 1);
+        gainSkillXp('bertarung', 25);
+        unlockEncyclopedia('monster-mini-' + def.id);
         rs.minionsDefeatedDay = state.day;
         var dropped = addItem(def.resource, 1);
         if (rs.minionsDefeated >= 4) rs.gateOpen = true;
@@ -2616,7 +2816,7 @@ export function initGame(opts) {
     }
     if (hit.type === 'point') {
       if (rs.status === 'terganggu') {
-        toast('Misi wilayah ' + def.name + ' belum diambil. Masuk wilayahnya lalu tekan Ambil Misi dulu.', 5600);
+        toast('Misi wilayah ' + def.name + ' belum diambil. Masuk wilayahnya lalu jawab Siap, aku bantu dulu.', 5600);
         return;
       }
       rs.points[hit.index] = true;
@@ -2660,6 +2860,7 @@ export function initGame(opts) {
         }
         rs.rewardPending = false;
         rs.status = 'pulih';
+        gainSkillXp('bertarung', 50);
         rs.gateOpen = true;
         rs.resourceDay = state.day;
         addItem(def.resource, 1);
@@ -2709,6 +2910,8 @@ export function initGame(opts) {
       rs.resourceDay = state.day;
       addItem(def.resource, 1);
       state.money += 5000;
+      gainSkillXp('bertarung', 150);
+      unlockEncyclopedia('monster-' + def.id);
       updateTreeHealth();
       refreshRegions(); emitState(); updateHUD(); updatePrompt();
       toast('Misi selesai! Hadiah: ' + ITEM_NAMES[def.resource] +
@@ -2785,7 +2988,7 @@ export function initGame(opts) {
           }
           if (distP < 0.82 && playerInvuln <= 0 && rs.status !== 'pulih') {
             playerInvuln = 1.2;
-            state.stamina = Math.max(0, state.stamina - 4);
+            state.stamina = Math.max(0, state.stamina - 4 * (1 - (skillLevel('bertarung') - 1) * 0.03));
             burst(player.x, 0.9, player.z, 0xf43f5e, 10, 1.1, 1.4);
             sfx('salah');
             toast(def.miniName + ' menyentuh Raka. Stamina -4, sekarang ' + Math.round(state.stamina) + '.', 2600);
@@ -3191,6 +3394,34 @@ export function initGame(opts) {
     return ['telur-ayam', 'telur-bebek', 'susu-kambing', 'susu-sapi']
       .reduce(function (sum, id) { return sum + itemQty(id); }, 0);
   }
+  /* Misi Biasa terbuka bertahap mengikuti bab Misi Utama (Ujian Warisan):
+     kelompok Bab 1 terbuka sejak awal, Bab 2 setelah cerita masuk Bab 2,
+     dan seterusnya. Misi yang sudah aktif/selesai tidak pernah dikunci. */
+  var SIDE_QUEST_CHAPTER = {
+    nenek: 0, ratna: 0, bima: 0, sari: 0,
+    dimas: 1, putri: 1, jaya: 1, yuni: 1,
+    clara: 2, herman: 2, slamet: 2, rina: 2,
+    fajar: 3, maya: 3, ardi: 3, dewi: 3, riko: 3
+  };
+  function mainChapterReached() {
+    var main = state.quests.kakek;
+    if (!main) return 0;
+    if (main.status === 'done') return 3;
+    var st = MAIN_STAGES[Math.min(main.stage, MAIN_STAGES.length - 1)];
+    return st ? (st.chapter || 0) : 0;
+  }
+  function sideQuestLocked(npcId) {
+    var chapter = SIDE_QUEST_CHAPTER[npcId];
+    if (typeof chapter !== 'number') return false;
+    var q = state.quests[npcId];
+    if (q && (q.status === 'active' || q.status === 'done')) return false;
+    return chapter > mainChapterReached();
+  }
+  function sideQuestLockReason(npcId) {
+    var chapter = SIDE_QUEST_CHAPTER[npcId] || 0;
+    return 'Terkunci — selesaikan ' + MAIN_CHAPTERS[chapter - 1] +
+      ' pada Misi Utama untuk membuka misi Bab ' + (chapter + 1) + ' ini.';
+  }
   function questCategoryLabel(category) {
     return category === 'main' ? 'Misi Utama' : 'Misi Biasa';
   }
@@ -3240,7 +3471,7 @@ export function initGame(opts) {
         typeof st.season === 'number' && seasonIndex() < st.season) {
       return 'Terkunci sampai musim ' + MAIN_SEASONS[st.season] + '.';
     }
-    if (q.status === 'available' || q.status === 'offered') return 'Ditawarkan. Bicara dengan ' + def.name + ' lalu tekan Ambil Misi.';
+    if (q.status === 'available' || q.status === 'offered') return 'Ditawarkan. Bicara dengan ' + def.name + ' lalu jawab Siap, aku bantu.';
     var parts = [];
     if (st.type === 'turnin') {
       Object.keys(st.items).forEach(function (id) {
@@ -3286,14 +3517,54 @@ export function initGame(opts) {
     }
     return q;
   }
+  function npcById(id) {
+    var found = null;
+    NPCS.concat(EXTRA_TALK).forEach(function (npc) { if (npc.id === id) found = npc; });
+    return found;
+  }
+  function questGiverInfo(npcId) {
+    if (npcId === 'papan-harian') {
+      return { map: 'Kampung Tengah', dist: Math.round(Math.hypot(player.x - 2.4, player.z - 19.6)) };
+    }
+    if (npcId.indexOf('wilayah-') === 0) {
+      var def = REGION_BY_ID[npcId.slice(8)];
+      return def ? { map: def.name, dist: Math.round(Math.hypot(player.x - def.cx, player.z)) }
+        : { map: '', dist: 0 };
+    }
+    var npc = npcById(npcId);
+    if (!npc) return { map: '', dist: 0 };
+    return {
+      map: mapName(npcMapId(npc)),
+      dist: Math.round(Math.hypot(player.x - npc.pos.x, player.z - npc.pos.z))
+    };
+  }
+  function rewardCards(reward, npcId) {
+    var cards = [];
+    if (reward && reward.money) cards.push({ label: 'Uang', amount: formatRp(reward.money) });
+    ((reward && reward.items) || []).forEach(function (it) {
+      cards.push({ label: ITEM_NAMES[it.id] || it.id, amount: 'x' + it.qty });
+    });
+    cards.push({ label: 'Hati pertemanan', amount: '+2' });
+    cards.push({
+      label: 'XP ' + (npcId === 'kakek' ? 'Bertani' : 'Komunikasi'), amount: '+30'
+    });
+    return cards;
+  }
   function questSummary() {
     if (typeof QUESTS === 'undefined') return [];
     var summaries = QUESTS.map(function (def) {
       var q = questState(def.npc);
       var st = questStage(def, q);
       var stageIndex = Math.min(q.stage, def.stages.length - 1);
+      var locked = sideQuestLocked(def.npc);
+      var giver = questGiverInfo(def.npc);
       return {
         npc: def.npc, category: questCategory(def.npc), name: def.name, title: def.title, status: q.status,
+        giverMap: giver.map, distanceM: giver.dist,
+        description: (st.intro || []).join(' '),
+        rewardCards: rewardCards(st.reward, def.npc),
+        locked: locked, lockReason: locked ? sideQuestLockReason(def.npc) : undefined,
+        tracked: trackedQuestId === def.npc,
         chapter: def.npc === 'kakek' ? MAIN_CHAPTERS[st.chapter || 0] : undefined,
         stages: def.npc === 'kakek' ? def.stages.map(function (stage, i) {
           return {
@@ -3313,7 +3584,12 @@ export function initGame(opts) {
     });
     var daily = dailyQuestState();
     summaries.push({
-      npc: 'papan-harian', category: 'side', name: 'Papan Pengumuman', title: 'Misi Harian Papan Pengumuman',
+      npc: 'papan-harian', category: 'daily', name: 'Papan Pengumuman', title: 'Misi Harian Papan Pengumuman',
+      giverMap: 'Kampung Tengah',
+      distanceM: Math.round(Math.hypot(player.x - 2.4, player.z - 19.6)),
+      description: 'Papan pengumuman kampung meminta bantuan panen hari ini.',
+      rewardCards: [{ label: 'Uang', amount: 'Rp2.000' }],
+      locked: false, tracked: trackedQuestId === 'papan-harian',
       status: daily.status, stage: 1, totalStages: 1,
       objective: 'Panen 1 kangkung hari ini, lalu lapor ke Papan Pengumuman di Taman Kampung.',
       progress: daily.status === 'active'
@@ -3325,6 +3601,14 @@ export function initGame(opts) {
       var rs = regionState(def.id);
       summaries.push({
         npc: 'wilayah-' + def.id, category: 'main', name: def.bossName,
+        giverMap: def.name, distanceM: Math.round(Math.hypot(player.x - def.cx, player.z)),
+        description: def.mission,
+        rewardCards: [
+          { label: 'Uang', amount: 'Rp5.000' },
+          { label: ITEM_NAMES[def.resource], amount: 'x1' },
+          { label: 'XP Bertarung', amount: '+150' }
+        ],
+        locked: false, tracked: trackedQuestId === 'wilayah-' + def.id,
         title: 'Misi Wilayah ' + def.name,
         status: rs.status === 'pulih' ? 'done' : rs.status === 'berjalan' ? 'active' : rs.offered ? 'offered' : 'available',
         stage: 1, totalStages: 1,
@@ -3340,7 +3624,7 @@ export function initGame(opts) {
     return summaries;
   }
   function harvestPrice() {
-    return HARVEST_PRICE; /* kotak gudang: pilihan cepat harga dasar */
+    return sellPriceWithSkill('kangkung', HARVEST_PRICE);
   }
   function shopBuybackPrice(npcId, itemId) {
     var shop = SHOP_COMMERCE[npcId];
@@ -3367,7 +3651,13 @@ export function initGame(opts) {
   }
   function applyQuestReward(def, reward, isFinal) {
     if (!reward) return;
-    if (reward.money) state.money += reward.money;
+    if (reward.money) {
+      var bonus = Math.random() * 100 < (skillLevel('komunikasi') - 1) * 2
+        ? Math.round(reward.money * 0.25) : 0;
+      state.money += reward.money + bonus;
+      if (bonus) toast('Bonus Komunikasi: hadiah uang misi +' + formatRp(bonus) + '.', 3000);
+    }
+    gainSkillXp(def.npc === 'kakek' ? 'bertani' : 'komunikasi', 30);
     (reward.items || []).forEach(function (it) { addItem(it.id, it.qty); });
     if (isFinal) {
       state.friendship[def.npc] = Math.min(10, (state.friendship[def.npc] || 0) + 2);
@@ -3422,7 +3712,7 @@ export function initGame(opts) {
       q.acceptedDay = 0;
       toast('Tahap misi selesai! Hadiah: ' + questRewardText(def, stageIndex) +
         '. Tahap berikutnya ditawarkan oleh ' + def.name +
-        ': bicara lagi lalu tekan Ambil Misi. Hadiah tahap berikutnya: ' +
+        ': bicara lagi lalu jawab Siap, aku bantu. Hadiah tahap berikutnya: ' +
         questRewardText(def, q.stage) + '.', 6800);
     }
     sfx('panen');
@@ -3634,6 +3924,7 @@ export function initGame(opts) {
     }
     var def = QUEST_BY_NPC[npc.id];
     if (!def) return null;
+    if (sideQuestLocked(def.npc)) return null; /* belum terbuka: ngobrol biasa saja */
     var q = questState(def.npc);
     var st = questStage(def, q);
     state.dialogSeen[npc.id + ':' + q.status + ':' + q.stage] = true;
@@ -3642,22 +3933,21 @@ export function initGame(opts) {
       if (typeof st.season === 'number' && seasonIndex() < st.season) {
         return {
           lines: [
-            'Misi Utama — Ujian Warisan',
-            MAIN_CHAPTERS[st.chapter || 0] + ' · Tahap ' + (q.stage + 1) + '/28 ' + st.title +
+            MAIN_CHAPTERS[st.chapter || 0] + ', tahap ' + (q.stage + 1) + ' dari 28: ' + st.title +
               ' masih terkunci sampai musim ' + MAIN_SEASONS[st.season] + ' tiba.',
             'Selesaikan musim ini dulu, Raka. Bab cerita berikutnya terbuka mengikuti musim.'
           ],
           pending: null
         };
       }
-      var offerLines = [questCategoryLabel(questCategory(def.npc)) + ' — ' + def.title +
-        (def.npc === 'kakek' ? ' · ' + MAIN_CHAPTERS[st.chapter || 0] +
-          ' · Tahap ' + (q.stage + 1) + '/28 ' + st.title : '')].concat(
-        q.stage === 0 ? def.intro : [
-          'Tahap berikutnya dari misi ' + def.title + ': ' + st.objective
-        ]);
-      offerLines.push('Hadiah misi: ' + questRewardText(def, q.stage) + '.');
-      offerLines.push('Tekan Ambil Misi untuk mengambilnya, atau Nanti Saja. Misi tidak akan terambil otomatis.');
+      var offerLines = (q.stage === 0 ? def.intro.slice() : [
+        'Soal ' + def.title.toLowerCase() + ', ada tahap berikutnya untukmu: ' + st.objective
+      ]);
+      if (def.npc === 'kakek') {
+        offerLines.unshift(MAIN_CHAPTERS[st.chapter || 0] + ', tahap ' +
+          (q.stage + 1) + ' dari 28: ' + st.title + '.');
+      }
+      offerLines.push('Kalau berhasil, hadiahnya ' + questRewardText(def, q.stage) + '. Bagaimana, mau membantuku?');
       return { lines: offerLines, pending: { def: def, action: 'accept' } };
     }
     if (q.status === 'done') {
@@ -3738,36 +4028,175 @@ export function initGame(opts) {
       nameLabels.push({ sprite: sprite, npc: npc });
     });
   })();
-  function updateQuestMarkers(t) {
-    nameLabels.forEach(function (label) {
-      var zone = label.npc.id === 'yuni' ? 'interior-warteg'
-        : label.npc.id === 'ardi' ? 'interior-barbershop'
-        : label.npc.id === 'rina' ? 'interior-indomaret'
-        : zoneForMapPoint(label.npc.pos.x, label.npc.pos.z);
-      label.sprite.visible = activeAssetZones().indexOf(zone) >= 0 &&
-        Math.hypot(label.npc.pos.x - player.x, label.npc.pos.z - player.z) < 15;
-      if (label.sprite.visible) {
-        label.sprite.position.set(label.npc.pos.x, 2.02, label.npc.pos.z);
+  var NPC_LINES = {
+    kakek: ['Kebun ini dulu ramai sekali.', 'Siram yang rajin ya, Raka.', 'Pohon rambutan itu saksi masa kecilmu.', 'Pelan-pelan saja, yang penting tekun.'],
+    nadia: ['Hai Raka! Jalan-jalan yuk.', 'Air mancur taman adem banget.', 'Dulu kita sering main di sini.', 'Kebun Kakek makin hijau ya!'],
+    kevin: ['Hmph, kebunmu lumayan juga.', 'Aku tetap lebih cepat panennya.', 'Jangan kira aku kalah ya.', 'Rambutan itu favoritku juga, tahu.'],
+    nenek: ['Sudah makan belum, Nak?', 'Teh hangat enak di teras begini.', 'Hati-hati di jalan ya.', 'Kakekmu bangga padamu.'],
+    budi: ['Musim ini harus rajin menyiram.', 'Panen bagus itu soal ketekunan.', 'Kampung kita makin hidup.', 'Jaga kebersihan taman ya.'],
+    ratna: ['Bunga di taman lagi mekar.', 'Pagi ini udaranya segar.', 'Raka, jangan lupa istirahat.', 'Kampung ini rumah kita bersama.'],
+    dimas: ['Peralatanmu sudah tajam?', 'Kayu bagus itu yang kering.', 'Mampir bengkelku kapan-kapan.', 'Kerja rapi itu kuncinya.'],
+    putri: ['Lihat, kupu-kupunya cantik!', 'Aku suka bunga warna pink.', 'Main layangan yuk nanti.', 'Taman ini tempat favoritku.'],
+    bima: ['Ayo kejar aku!', 'Aku paling cepat di kampung!', 'Sari, jangan curang ya!', 'Main di plaza seru banget!'],
+    sari: ['Bima, tunggu aku!', 'Aku bisa lari lebih cepat!', 'Plaza ini luas sekali.', 'Nanti kita main lagi ya!'],
+    hendra: ['Halaman rumahku paling luas.', 'Kebun Kevin harus terawat.', 'Bisnis itu soal kepercayaan.', 'Sultan tidak pernah terburu-buru.'],
+    clara: ['Taman pribadiku indah kan?', 'Teh sore memang paling nikmat.', 'Jaga sikap di kawasan ini ya.', 'Bunga-bungaku mekar semua.']
+  };
+  var WORKER_LINES = ['Selamat datang!', 'Ada yang bisa dibantu?', 'Hari ini ramai ya.', 'Terima kasih sudah mampir.'];
+  var bubbleTimer = 0;
+  function makeBubbleSprite() {
+    var canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 192;
+    var tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    var sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, transparent: true, depthTest: false
+    }));
+    sprite.scale.set(2.5, 0.94, 1);
+    sprite.renderOrder = 21;
+    sprite.visible = false;
+    return { sprite: sprite, canvas: canvas, tex: tex, until: 0, cooldownUntil: 0 };
+  }
+  function drawBubble(bubble, text) {
+    var ctx = bubble.canvas.getContext('2d');
+    ctx.clearRect(0, 0, 512, 192);
+    ctx.fillStyle = 'rgba(255,255,255,0.96)';
+    ctx.strokeStyle = 'rgba(74,47,20,0.55)';
+    ctx.lineWidth = 5;
+    var x = 16, y = 10, w = 480, h = 132, r = 34;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + 300, y + h); ctx.lineTo(x + 256, y + h + 34); ctx.lineTo(x + 212, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#33302a';
+    ctx.font = '700 40px "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    var words = text.split(' '), lines = [], line = '';
+    words.forEach(function (word) {
+      if ((line + ' ' + word).trim().length > 20 && line) { lines.push(line); line = word; }
+      else line = (line + ' ' + word).trim();
+    });
+    if (line) lines.push(line);
+    lines = lines.slice(0, 3);
+    lines.forEach(function (l, i) {
+      ctx.fillText(l, 256, 76 + (i - (lines.length - 1) / 2) * 44);
+    });
+    bubble.tex.needsUpdate = true;
+  }
+  function updateSpeechBubbles(dt) {
+    var now = performance.now() / 1000;
+    var visibleCount = 0;
+    NPCS.forEach(function (npc) {
+      if (!npc.bubble) {
+        npc.bubble = makeBubbleSprite();
+        npc.bubble.sprite.userData.dynamicZone = true;
+        world.add(npc.bubble.sprite);
       }
+      npc.bubble.sprite.position.set(npc.pos.x, 3.05, npc.pos.z);
+      var show = !state.dialogOpen && npc.bubble.until > now && npcBodyVisible(npc);
+      npc.bubble.sprite.visible = show;
+      if (show) visibleCount += 1;
+    });
+    bubbleTimer -= dt;
+    if (bubbleTimer > 0 || state.dialogOpen || visibleCount >= 2) return;
+    bubbleTimer = 1.1;
+    var candidates = NPCS.filter(function (npc) {
+      return npc.bubble.cooldownUntil <= now && npc.bubble.until <= now &&
+        Math.hypot(player.x - npc.pos.x, player.z - npc.pos.z) < 13 &&
+        npcBodyVisible(npc);
+    });
+    if (!candidates.length) return;
+    candidates.sort(function (a, b) {
+      return Math.hypot(player.x - a.pos.x, player.z - a.pos.z) -
+        Math.hypot(player.x - b.pos.x, player.z - b.pos.z);
+    });
+    var npc = candidates[Math.floor(Math.random() * Math.min(3, candidates.length))];
+    var dist = Math.hypot(player.x - npc.pos.x, player.z - npc.pos.z);
+    var text;
+    var quest = state.quests[npc.id];
+    if (dist < 3.4) text = 'Hai Raka!';
+    else if (quest && quest.status === 'active') text = 'Misi dariku jangan lupa ya!';
+    else {
+      var lines = NPC_LINES[npc.id] || WORKER_LINES;
+      text = lines[Math.floor(Math.random() * lines.length)];
+    }
+    drawBubble(npc.bubble, text);
+    npc.bubble.until = now + 3.6;
+    npc.bubble.cooldownUntil = now + 16;
+    npc.bubble.sprite.visible = true;
+  }
+
+  function updateQuestMarkers(t) {
+    /* Anti-tumpuk: bila dua NPC berdekatan (mis. Kakek Tono dan Kevin di
+       kebun), hanya label nama NPC terdekat ke pemain yang tampil, dan
+       penanda misi emas diangkat lebih tinggi supaya tidak menimpa label
+       nama NPC di sebelahnya. */
+    var visibleLabels = nameLabels.filter(function (label) {
+      return npcBodyVisible(label.npc) &&
+        Math.hypot(label.npc.pos.x - player.x, label.npc.pos.z - player.z) < 15;
+    });
+    visibleLabels.sort(function (a, b) {
+      return Math.hypot(a.npc.pos.x - player.x, a.npc.pos.z - player.z) -
+        Math.hypot(b.npc.pos.x - player.x, b.npc.pos.z - player.z);
+    });
+    var shown = [];
+    nameLabels.forEach(function (label) { label.sprite.visible = false; });
+    visibleLabels.forEach(function (label) {
+      var crowded = shown.some(function (other) {
+        return Math.hypot(other.npc.pos.x - label.npc.pos.x,
+          other.npc.pos.z - label.npc.pos.z) < 1.9;
+      });
+      if (crowded) return;
+      shown.push(label);
+      label.sprite.visible = true;
+      label.sprite.position.set(label.npc.pos.x, 2.02, label.npc.pos.z);
     });
     Object.keys(questMarkers).forEach(function (id) {
       var m = questMarkers[id];
       var q = questState(id);
-      var markerZone = m.npc.id === 'yuni' ? 'interior-warteg'
-        : m.npc.id === 'ardi' ? 'interior-barbershop'
-        : m.npc.id === 'rina' ? 'interior-indomaret'
-        : zoneForMapPoint(m.npc.pos.x, m.npc.pos.z);
-      m.sprite.visible = q.status !== 'done' &&
-        activeAssetZones().indexOf(markerZone) >= 0;
+      m.sprite.visible = q.status !== 'done' && !sideQuestLocked(id) &&
+        npcBodyVisible(m.npc);
       if (!m.sprite.visible) return;
       m.sprite.material.map = q.status === 'active' ? m.askTex : m.bangTex;
       var bob = reducedMotion ? 0 : Math.sin((t || 0) * 3 + m.npc.pos.x) * 0.06;
-      m.sprite.position.set(m.npc.pos.x, 2.48 + bob, m.npc.pos.z);
+      var neighbourNear = NPCS.some(function (npc) {
+        return npc !== m.npc && npcBodyVisible(npc) &&
+          Math.hypot(npc.pos.x - m.npc.pos.x, npc.pos.z - m.npc.pos.z) < 1.9;
+      });
+      m.sprite.position.set(m.npc.pos.x, (neighbourNear ? 2.92 : 2.56) + bob, m.npc.pos.z);
     });
   }
 
 
   /* ---------- Nama area & penanda ---------- */
+  /* Map pemilik NPC: satu-satunya sumber kebenaran visibilitas karakter.
+     NPC hanya boleh tampil di map ini; label, penanda misi, gelembung,
+     dan badan 3D semuanya memakai pemeriksaan yang sama. */
+  function npcMapId(npc) {
+    if (npc.id === 'yuni') return 'interior-warteg';
+    if (npc.id === 'ardi') return 'interior-barbershop';
+    if (npc.id === 'rina') return 'interior-indomaret';
+    var x = npc.pos.x, z = npc.pos.z;
+    if (x > 60 && x < 72) return 'interior-warteg';
+    if (x >= 88 && x < 104) return 'interior-barbershop';
+    if (x >= 104 && x < 120) return 'interior-indomaret';
+    if (x >= 120 && x < 136) return 'interior-rumah-kakek';
+    if (z < 13.5) return 'kebun';
+    if (z < 36.8) return x > 10.5 ? 'rumah-sultan' : 'taman';
+    return 'jalan';
+  }
+  function npcOnActiveMap(npc) { return npcMapId(npc) === currentMap; }
+  /* Kesatuan NPC: label/penanda/gelembung hanya tampil bila badan NPC
+     benar-benar terpasang di scene map aktif (mountedPeople dari
+     OriginalAssets), bukan sekadar koordinatnya jatuh di map aktif. */
+  function npcBodyVisible(npc) {
+    return npcOnActiveMap(npc) &&
+      assetBridge.mountedPeople.indexOf(npc.id) >= 0;
+  }
   function currentAreaName() {
     if (currentMap === 'taman' && player.x < -11.2) return 'Rumah Warga';
     if (currentMap === 'jalan' && player.z > 50 && player.x > 30) return 'Gerbang Kampung';
@@ -3812,76 +4241,358 @@ export function initGame(opts) {
     }
     return mapId;
   }
-  /* Teleport antar map: fade singkat + nama map tujuan, lalu hanya
-     map tujuan yang dimuat (zona lain dilepas dari scene). */
+
+  /* ================= Route map: modul/scene terpisah per map =========
+     Tiap map adalah route sendiri seperti halaman web: modulnya
+     terdaftar statis (Muse Spaces tidak mendukung dynamic import
+     blob), dan hanya scene map aktif yang dipasang/dirender.
+     Deskripsi route modul menentukan dimensi geografi persis
+     terkunci (tanah selebar width x depth), tema lingkungan
+     sekeliling, dan ringkasan panel info. */
+  var loadedRoutes = {};   /* mapId -> deskripsi route dari modul map */
+  var routeGrounds = {};   /* mapId -> group tanah + lingkungan sekeliling */
+  var routeLoading = {};   /* mapId -> Promise pemasangan route */
+  document.body.dataset.mapRoutes = JSON.stringify(MAP_ROUTE_INDEX);
+  document.body.dataset.mountedMapRoutes = '[]';
+
+  function routeBounds(route) {
+    return [
+      route.centerX - route.width / 2, route.centerX + route.width / 2,
+      route.centerZ - route.depth / 2, route.centerZ + route.depth / 2
+    ];
+  }
+  function currentRoute() { return loadedRoutes[currentMap] || null; }
+
+  /* Area yang BISA diinjak: hanya area bermain bermakna tiap map
+     (jalan, halaman, area aktivitas, titik menarik). Tanah latar di
+     luarnya visual saja; tepi area bermain diberi pembatas alami
+     (semak/pagar tanaman) dan tabrakan berhenti tepat di tepi itu,
+     supaya Raka tidak berkeliaran ke lahan kosong yang melelahkan.
+     Dimensi route tetap persis terkunci; ini batas injaknya. */
+  var PLAY_BOUNDS = {
+    'kebun': [-16, 26, -16, 14],
+    'taman': [-17, 14, 13, 37],
+    'rumah-sultan': [13, 27, 15.5, 30.5],
+    'jalan': [-42, 42, 36, 57]
+  };
+  var PLAY_GAPS = {
+    'kebun': [],
+    'taman': [[4.65, 13], [7.2, 37], [14, 23]],
+    'rumah-sultan': [[13, 23], [27, 23]],
+    'jalan': [[7.2, 36]]
+  };
+  document.body.dataset.playBounds = JSON.stringify(PLAY_BOUNDS);
+  function insidePlayBounds(x, z, mapId, pad) {
+    var pb = PLAY_BOUNDS[mapId];
+    if (!pb) return true;
+    pad = pad || 0;
+    return x >= pb[0] - pad && x <= pb[1] + pad &&
+      z >= pb[2] - pad && z <= pb[3] + pad;
+  }
+
+  /* Pohon/semak latar sederhana untuk pembingkai tepi map: dekorasi di
+     luar collision, tidak menghalangi jalan. */
+  function surroundTree(g, x, z, scale, tone) {
+    var trunk = cyl(0.14 * scale, 0.2 * scale, 1.5 * scale, 0x6b4a2f, x, 0.75 * scale, z, g, 7);
+    trunk.castShadow = false;
+    var greens = [0x2f7d3a, 0x3c9142, 0x357a44, 0x2e6b34];
+    var canopy = ball(1.25 * scale, greens[tone % greens.length], x, 2.1 * scale, z, g, 0.9);
+    canopy.castShadow = false;
+    var canopy2 = ball(0.85 * scale, greens[(tone + 1) % greens.length],
+      x + 0.7 * scale, 1.65 * scale, z + 0.3 * scale, g, 0.9);
+    canopy2.castShadow = false;
+  }
+  function surroundBush(g, x, z, scale, tone) {
+    var greens = [0x3c9142, 0x4d9e4a, 0x357a44];
+    var bush = ball(0.62 * scale, greens[tone % greens.length], x, 0.42 * scale, z, g, 0.92);
+    bush.scale.y = 0.72;
+    bush.castShadow = false;
+  }
+
+  /* Tanah map persis width x depth + lingkungan sekeliling jauh lebih
+     luas (hamparan rumput lanjutan lebih gelap, barisan pohon/semak,
+     siluet bukit atau atap tetangga / dinding tebing sesuai tema),
+     supaya map menapak di lingkungan utuh, bukan pulau melayang di
+     atas bidang biru. Lingkungan sekeliling murni dekorasi latar. */
+  function buildRouteGround(route) {
+    if (routeGrounds[route.id]) return;
+    var g = new THREE.Group();
+    g.name = 'route-' + route.id;
+    g.userData.dynamicZone = true;
+    world.add(g);
+    routeGrounds[route.id] = g;
+    var b = routeBounds(route);
+    var interior = route.surround === 'interior';
+
+    /* hamparan lanjutan di bawah/sekeliling area bermain */
+    var apronColor = interior ? 0x4a3b2c
+      : route.surround === 'wilayah' ? new THREE.Color(route.groundColor).multiplyScalar(0.72).getHex()
+      : 0x55883c;
+    var apron = new THREE.Mesh(
+      new THREE.PlaneGeometry(route.width + 280, route.depth + 280),
+      new THREE.MeshStandardMaterial({ color: apronColor, roughness: 1 })
+    );
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(route.centerX, -0.09, route.centerZ);
+    apron.receiveShadow = true;
+    g.add(apron);
+
+    /* tanah area bermain: persis dimensi terkunci */
+    var groundMat = route.groundKind === 'grass'
+      ? new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 0.95 })
+      : mat(route.groundColor, 0.97);
+    var ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(route.width, route.depth), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(route.centerX, -0.02, route.centerZ);
+    ground.receiveShadow = true;
+    g.add(ground);
+
+    if (interior) {
+      /* dinding ruangan penuh di tepi 20x15: utara/timur/barat tinggi,
+         selatan rendah supaya kamera tidak terhalang */
+      var wallColor = 0xe8dcc3;
+      var north = box(route.width, 3.4, 0.3, wallColor, route.centerX, 1.7, b[2] + 0.15, g, 0.92);
+      var west = box(0.3, 3.4, route.depth, wallColor, b[0] + 0.15, 1.7, route.centerZ, g, 0.92);
+      var east = box(0.3, 3.4, route.depth, wallColor, b[1] - 0.15, 1.7, route.centerZ, g, 0.92);
+      var south = box(route.width, 0.55, 0.3, wallColor, route.centerX, 0.27, b[3] - 0.15, g, 0.92);
+      [north, west, east, south].forEach(function (w) { w.castShadow = false; });
+      return;
+    }
+
+    /* Pembatas alami tepat di tepi AREA BERMAIN (bukan tepi route):
+       semak rapat mengelilingi wilayah yang bisa diinjak, celah hanya
+       di gerbang teleport resmi. Latar di baliknya tetap terlihat
+       sebagai lingkungan, tetapi tidak bisa dimasuki. */
+    var pb = PLAY_BOUNDS[route.id];
+    if (pb && route.surround !== 'wilayah') {
+      var playGaps = PLAY_GAPS[route.id] || [];
+      var nearPlayGap = function (x, z) {
+        return playGaps.some(function (gp) {
+          return Math.hypot(x - gp[0], z - gp[1]) < 2.3;
+        });
+      };
+      var ptone = 0;
+      for (var px2 = pb[0]; px2 <= pb[1]; px2 += 1.5) {
+        if (!nearPlayGap(px2, pb[2])) surroundBush(g, px2, pb[2], 1.15, ptone++);
+        if (!nearPlayGap(px2, pb[3])) surroundBush(g, px2, pb[3], 1.15, ptone++);
+      }
+      for (var pz2 = pb[2]; pz2 <= pb[3]; pz2 += 1.5) {
+        if (!nearPlayGap(pb[0], pz2)) surroundBush(g, pb[0], pz2, 1.15, ptone++);
+        if (!nearPlayGap(pb[1], pz2)) surroundBush(g, pb[1], pz2, 1.15, ptone++);
+      }
+    }
+
+    /* transisi tepi route: pagar tanaman/semak rendah mengelilingi
+       batas map, dengan celah di titik teleport yang dikenal */
+    var gaps = {
+      'kebun': [[4.65, b[3]]],
+      'taman': [[4.65, b[2]], [7.2, b[3]], [b[1], 23]],
+      'rumah-sultan': [[b[0], 23], [b[1], 23]],
+      'jalan': [[7.2, b[2]]]
+    }[route.id] || [];
+    function nearGap(x, z) {
+      return gaps.some(function (gp) { return Math.hypot(x - gp[0], z - gp[1]) < 2.4; });
+    }
+    var tone = 0;
+    var step = 2.6;
+    for (var x = b[0] + 1; x <= b[1] - 1; x += step) {
+      if (!nearGap(x, b[2])) surroundBush(g, x, b[2] + 0.7, 1.15, tone++);
+      if (!nearGap(x, b[3])) surroundBush(g, x, b[3] - 0.7, 1.15, tone++);
+    }
+    for (var z = b[2] + 1; z <= b[3] - 1; z += step) {
+      if (!nearGap(b[0], z)) surroundBush(g, b[0] + 0.7, z, 1.15, tone++);
+      if (!nearGap(b[1], z)) surroundBush(g, b[1] - 0.7, z, 1.15, tone++);
+    }
+
+    /* barisan pohon rapat di luar tepi + lapisan kedua lebih jauh */
+    [3.2, 7.5].forEach(function (off, layer) {
+      var s2 = layer === 0 ? 1.25 : 1.7;
+      var st = layer === 0 ? 4.4 : 6.2;
+      for (var x2 = b[0] - off; x2 <= b[1] + off; x2 += st) {
+        surroundTree(g, x2 + (layer ? 2 : 0), b[2] - off, s2, tone++);
+        surroundTree(g, x2, b[3] + off, s2, tone++);
+      }
+      for (var z2 = b[2] - off; z2 <= b[3] + off; z2 += st) {
+        surroundTree(g, b[0] - off, z2, s2, tone++);
+        surroundTree(g, b[1] + off, z2 + (layer ? 2 : 0), s2, tone++);
+      }
+    });
+
+    if (route.surround === 'wilayah') {
+      /* dinding tebing mengelilingi wilayah, berkabut di kejauhan */
+      var cliffColor = new THREE.Color(route.groundColor).multiplyScalar(0.62).getHex();
+      [[route.centerX, b[2] - 11, route.width + 26, 4], [route.centerX, b[3] + 11, route.width + 26, 4],
+       [b[0] - 11, route.centerZ, 4, route.depth + 26], [b[1] + 11, route.centerZ, 4, route.depth + 26]
+      ].forEach(function (w) {
+        var cliff = box(w[2], 7.5, w[3], cliffColor, w[0], 3.4, w[1], g, 1);
+        cliff.castShadow = false;
+      });
+    } else {
+      /* siluet bukit jauh di utara + atap rumah tetangga samar untuk
+         Jalan Kampung / Kampung Tengah */
+      [-0.75, -0.35, 0.05, 0.45, 0.85].forEach(function (fx, i) {
+        var hill = ball(16 + (i % 3) * 5, 0x4d8f5a,
+          route.centerX + fx * (route.width + 60), -4, b[2] - 34 - (i % 2) * 10, g, 1);
+        hill.scale.y = 0.42;
+        hill.castShadow = false;
+      });
+      if (route.surround === 'jalan' || route.id === 'taman') {
+        for (var hx = b[0] + 4; hx < b[1] - 2; hx += 9.5) {
+          var hz = route.surround === 'jalan' ? b[3] + 13 : b[2] - 13;
+          var base = box(5.2, 2.6, 4.4, 0xe6d7bd, hx, 1.3, hz, g, 0.95);
+          base.castShadow = false;
+          var roof = mesh(new THREE.ConeGeometry(4.1, 1.9, 4), mat(0xa44a2e, 0.92), hx, 3.55, hz, g);
+          roof.rotation.y = Math.PI / 4;
+          roof.scale.z = 0.78;
+          roof.castShadow = false;
+        }
+      }
+    }
+    /* pohon dekorasi lahan perluasan dari modul map: ikut jadi penabrak */
+    route.trees.forEach(function (t) {
+      CIRCLE_COLLIDERS.push({ x: t[0], z: t[1], r: 0.42 * t[2] });
+    });
+  }
+
+  function refreshRouteGroundVisibility() {
+    Object.keys(routeGrounds).forEach(function (id) {
+      var group = routeGrounds[id];
+      if (id === currentMap) {
+        if (group.parent !== world) world.add(group);
+        group.visible = true;
+      } else if (group.parent === world) {
+        world.remove(group); /* tanah map lama dilepas dari scene */
+      }
+    });
+  }
+
+  /* Pasang route map dari registri statis (tanpa unduhan/dynamic
+     import). Mencatat map yang pernah dipasang ke dataset audit. */
+  function loadMapRoute(mapId) {
+    if (loadedRoutes[mapId]) return Promise.resolve(loadedRoutes[mapId]);
+    if (routeLoading[mapId]) return routeLoading[mapId];
+    routeLoading[mapId] = loadMapModule(mapId).then(function (mod) {
+      loadedRoutes[mapId] = mod.route;
+      buildRouteGround(mod.route);
+      refreshRouteGroundVisibility();
+      var loaded = JSON.parse(document.body.dataset.mountedMapRoutes || '[]');
+      if (loaded.indexOf(mapId) < 0) loaded.push(mapId);
+      document.body.dataset.mountedMapRoutes = JSON.stringify(loaded);
+      console.info('[Kebun Raka route] modul map dipasang: ' + mapId +
+        ' (' + mod.route.width + 'x' + mod.route.depth +
+        ', batas ' + mod.route.maxMB + ' MB)');
+      return mod.route;
+    }).catch(function (err) {
+      delete routeLoading[mapId];
+      console.error('[Kebun Raka route] gagal memasang modul map ' + mapId, err);
+      throw err;
+    });
+    return routeLoading[mapId];
+  }
+
+  /* Teleport antar route map: fade + nama map tujuan, scene map lama
+     dilepas dan scene map tujuan dipasang, lalu Raka muncul di titik
+     kedatangan map itu. */
   function fadeTeleport(mapId, x, z, angle, after) {
     var fade = document.getElementById('fade');
     var title = document.getElementById('fade-title');
     var text = document.getElementById('fade-text');
-    mapFadeUntil = performance.now() + 650;
+    mapFadeUntil = performance.now() + 4000;
     if (fade && title && text) {
       title.textContent = mapName(mapId);
-      text.textContent = '';
+      text.textContent = 'Memuat ' + mapName(mapId) + '...';
       fade.classList.add('show');
     }
-    setTimeout(function () {
+    var minWait = new Promise(function (resolve) {
+      setTimeout(resolve, reducedMotion ? 60 : 320);
+    });
+    Promise.all([loadMapRoute(mapId), minWait]).then(function (results) {
+      var route = results[0];
       currentMap = mapId;
+      mapFadeUntil = performance.now() + 350;
       teleport(x, z, angle);
+      refreshRouteGroundVisibility();
       publishOriginalAssets(elapsed);
       if (fade) fade.classList.remove('show');
-      onEvent({ type: 'area', name: mapName(mapId) });
-      encyclopediaOnEnterMap(mapId);
+      onEvent({ type: 'area', name: mapName(mapId), blurb: route ? route.blurb : '' });
+      /* Ensiklopedia bangunan: kunjungan pertama membuka entri. */
+      var ENC_BY_MAP = {
+        'taman': ['bangunan-taman', 'bangunan-rumah-warga'],
+        'rumah-sultan': ['bangunan-rumah-sultan'],
+        'jalan': ['bangunan-gerbang'],
+        'interior-warteg': ['bangunan-warteg'],
+        'interior-barbershop': ['bangunan-barbershop'],
+        'interior-indomaret': ['bangunan-indomaret'],
+        'interior-rumah-kakek': ['bangunan-rumah-kakek']
+      };
+      (ENC_BY_MAP[mapId] || []).forEach(unlockEncyclopedia);
+      if (mapId.indexOf('wilayah-') === 0) {
+        var regionId = mapId.replace('wilayah-', '').replace('-luar', '').replace('-dalam', '');
+        unlockEncyclopedia('monster-mini-' + regionId);
+        if (mapId.indexOf('-dalam') > 0) unlockEncyclopedia('monster-' + regionId);
+      }
       if (after) after();
-    }, reducedMotion ? 60 : 320);
+    }).catch(function () {
+      mapFadeUntil = 0;
+      if (fade) fade.classList.remove('show');
+      toast('Gagal memuat ' + mapName(mapId) + '. Coba lagi sebentar lagi.', 4200);
+    });
   }
-  /* Titik teleport antar map utama (gerbang/pintu tepi map). */
+  /* Titik teleport antar map utama: hanya petak gerbang/pintu yang
+     persis (gx,gz, radius kecil selebar gerbang). Berjalan menyusuri
+     jalan di sekitar gerbang TIDAK memicu teleport; petunjuk konteks
+     "E — Ke ..." muncul tepat di petak gerbang dan teleport terjadi
+     saat E ditekan. */
   var PORTALS = [
-    { from: 'kebun', test: function () { return player.z > 9.85 && Math.abs(player.x - 4.65) < 0.95; },
-      to: 'taman', x: 4.65, z: 14.7, angle: 0, label: 'Kampung Tengah' },
-    { from: 'taman', test: function () { return player.z < 13.95 && Math.abs(player.x - 4.65) < 0.95; },
-      to: 'kebun', x: 4.65, z: 9.25, angle: Math.PI, label: 'Kebun Kakek Tono' },
-    { from: 'taman', test: function () { return player.z > 36.15 && Math.abs(player.x - 7.2) < 0.95; },
-      to: 'jalan', x: 7.2, z: 38.3, angle: 0, label: 'Jalan Kampung' },
-    { from: 'jalan', test: function () { return player.z < 37.35 && Math.abs(player.x - 7.2) < 0.95; },
+    { from: 'kebun', gx: 4.65, gz: 10.2, radius: 1.15,
+      to: 'taman', x: 4.65, z: 15.3, angle: 0, label: 'Kampung Tengah' },
+    { from: 'taman', gx: 4.65, gz: 13.9, radius: 1.15,
+      to: 'kebun', x: 4.65, z: 8.9, angle: Math.PI, label: 'Kebun Kakek Tono' },
+    { from: 'taman', gx: 7.2, gz: 36.5, radius: 1.15,
+      to: 'jalan', x: 7.2, z: 38.6, angle: 0, label: 'Jalan Kampung' },
+    { from: 'jalan', gx: 7.2, gz: 37.2, radius: 1.15,
       to: 'taman', x: 7.2, z: 35.1, angle: Math.PI, label: 'Kampung Tengah' },
-    { from: 'taman', test: function () { return player.x > 13.25 && Math.abs(player.z - 23) < 1.05; },
-      to: 'rumah-sultan', x: 14.65, z: 23, angle: Math.PI / 2, label: 'Kawasan Sultan' },
-    { from: 'rumah-sultan', test: function () { return player.x < 14.05 && Math.abs(player.z - 23) < 1.05; },
-      to: 'taman', x: 12.55, z: 23, angle: -Math.PI / 2, label: 'Kampung Tengah' },
-    { from: 'rumah-sultan', test: function () { return player.x > 23.9 && Math.abs(player.z - 23) < 1.2; },
+    { from: 'taman', gx: 13.6, gz: 23, radius: 1.2,
+      to: 'rumah-sultan', x: 15.4, z: 23, angle: Math.PI / 2, label: 'Kawasan Sultan' },
+    { from: 'rumah-sultan', gx: 13.9, gz: 23, radius: 1.2,
+      to: 'taman', x: 12.2, z: 23, angle: -Math.PI / 2, label: 'Kampung Tengah' },
+    { from: 'rumah-sultan', gx: 26.5, gz: 23, radius: 1.25,
       to: 'wilayah-gua-mata-luar', x: 200, z: 4.55, angle: Math.PI, label: 'Gua Mata Satu',
       locked: function () {
         var def = REGION_BY_ID['gua-mata'];
         return regionUnlocked(def) ? null : def.locked;
       } }
   ];
-  function checkPortals() {
-    if (state.dialogOpen || state.sleeping || externalPaused) return;
-    if (performance.now() < mapFadeUntil) return;
+  function nearestPortal() {
+    if (state.dialogOpen || state.sleeping || externalPaused) return null;
+    if (performance.now() < mapFadeUntil) return null;
+    var best = null, bestD = Infinity;
     for (var i = 0; i < PORTALS.length; i++) {
       var portal = PORTALS[i];
-      if (portal.from === currentMap && portal.test()) {
-        var lockedMsg = portal.locked ? portal.locked() : null;
-        if (lockedMsg) {
-          if (performance.now() - (portal._toastAt || 0) > 4000) {
-            portal._toastAt = performance.now();
-            toast(lockedMsg, 5200);
-            sfx('salah');
-          }
-          player.x = Math.min(player.x, 23.55);
-          return;
-        }
-        fadeTeleport(portal.to, portal.x, portal.z, portal.angle);
-        return;
-      }
+      if (portal.from !== currentMap) continue;
+      var d = Math.hypot(player.x - portal.gx, player.z - portal.gz);
+      if (d < portal.radius && d < bestD) { best = portal; bestD = d; }
     }
+    return best;
+  }
+  function usePortal(portal) {
+    var lockedMsg = portal.locked ? portal.locked() : null;
+    if (lockedMsg) {
+      toast(lockedMsg, 3000);
+      sfx('salah');
+      return;
+    }
+    sfx('bicara');
+    fadeTeleport(portal.to, portal.x, portal.z, portal.angle);
   }
   var lastArea = 'Kebun Kakek Tono';
   function checkArea() {
     var area = currentAreaName();
     if (area !== lastArea) {
       lastArea = area;
-      onEvent({ type: 'area', name: area });
+      var route = currentRoute();
+      onEvent({ type: 'area', name: area, blurb: route ? route.blurb : '' });
     }
   }
   function nearInteriorDoor() {
@@ -3922,7 +4633,7 @@ export function initGame(opts) {
   var player = {
     x: 0, z: 0.95, vx: 0, vz: 0,
     faceX: 0, faceZ: 1, angle: 0, walkPhase: 0, moving: false,
-    actionAnim: 0
+    actionAnim: 0, turnLean: 0
   };
   raka.root.position.set(player.x, 0, player.z);
 
@@ -3952,10 +4663,11 @@ export function initGame(opts) {
     focusHint.classList.toggle('show', finePointer && !document.hasFocus());
   }
   document.addEventListener('pointerdown', function () {
+    if (destroyed) return;
     grabFocus();
     setTimeout(updateFocusHint, 0);
   }, true);
-  window.addEventListener('focus', updateFocusHint);
+  window.addEventListener('focus', function () { if (!destroyed) updateFocusHint(); });
   window.addEventListener('blur', function () {
     keys = {};
     updateFocusHint();
@@ -3978,6 +4690,7 @@ export function initGame(opts) {
     return (e.key || '').toLowerCase();
   }
   window.addEventListener('keydown', function (e) {
+    if (destroyed) return;
     var k = normalizeKey(e);
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].indexOf(k) >= 0) e.preventDefault();
     focusHint.classList.remove('show');
@@ -4019,7 +4732,7 @@ export function initGame(opts) {
       setTool(TOOLS[(i + 1) % TOOLS.length]);
     }
   }, true);
-  window.addEventListener('keyup', function (e) { keys[normalizeKey(e)] = false; }, true);
+  window.addEventListener('keyup', function (e) { if (!destroyed) keys[normalizeKey(e)] = false; }, true);
 
   /* joystick sentuh + mouse */
   var joyEl = document.getElementById('joystick');
@@ -4190,7 +4903,6 @@ export function initGame(opts) {
     return 'Puncak Hujan';
   }
   function updateHUD() {
-    if (el.areaTitle) el.areaTitle.textContent = currentAreaName();
     el.day.textContent = 'Hari ke-' + state.day;
     el.season.textContent = seasonName();
     var h = Math.floor(state.minutes / 60), m = Math.floor(state.minutes % 60);
@@ -4202,16 +4914,13 @@ export function initGame(opts) {
     el.staminaFill.style.width = Math.max(0, state.stamina) + '%';
     el.staminaFill.className = state.stamina <= 15 ? 'critical' : (state.stamina <= 35 ? 'low' : '');
     el.staminaFill.id = 'stamina-fill';
-    if (state.harvested === 0) el.objective.textContent = 'Tujuan: panen kangkung pertamamu.';
-    else if (state.harvested < 6) el.objective.textContent = 'Panen pertama berhasil. Tunas hijau muncul di pohon rambutan. Lanjut rawat kebunnya.';
-    else el.objective.textContent = 'Kebun mulai hidup lagi. Pohon rambutan makin hijau berkat perawatanmu.';
   }
   var toastTimer = null;
   function toast(msg, ms) {
     el.toast.textContent = msg;
     el.toast.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, ms || 2600);
+    toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, Math.min(ms || 2600, 3000));
   }
   function setTool(tool) {
     state.tool = tool;
@@ -4246,6 +4955,7 @@ export function initGame(opts) {
   }
 
   /* ================= Interaksi ================= */
+  var INTERACT_RADIUS = 1.6; /* radius interaksi (referensi Stardew) */
   function facedPlot() {
     var tx = player.x + player.faceX * 1.02;
     var tz = player.z + player.faceZ * 1.02;
@@ -4254,12 +4964,13 @@ export function initGame(opts) {
     if (col < 0 || col >= GRID || row < 0 || row >= GRID) return null;
     var plot = plots[row * GRID + col];
     if (Math.abs(plot.x - tx) > TILE * 0.62 || Math.abs(plot.z - tz) > TILE * 0.62) return null;
+    if (Math.hypot(plot.x - player.x, plot.z - player.z) > INTERACT_RADIUS) return null;
     return plot;
   }
-  function nearKakek() { return Math.hypot(player.x - KAKEK_POS.x, player.z - KAKEK_POS.z) < 1.9; }
-  function nearHouseDoor() { return Math.hypot(player.x - HOUSE.doorX, player.z - HOUSE.doorZ) < 1.7; }
-  function nearShip() { return Math.hypot(player.x - SHIP_POS.x, player.z - SHIP_POS.z) < 1.85; }
-  function nearCompost() { return Math.hypot(player.x - COMPOST_POS.x, player.z - COMPOST_POS.z) < 1.8; }
+  function nearKakek() { return Math.hypot(player.x - KAKEK_POS.x, player.z - KAKEK_POS.z) < INTERACT_RADIUS; }
+  function nearHouseDoor() { return Math.hypot(player.x - HOUSE.doorX, player.z - HOUSE.doorZ) < INTERACT_RADIUS; }
+  function nearShip() { return Math.hypot(player.x - SHIP_POS.x, player.z - SHIP_POS.z) < INTERACT_RADIUS; }
+  function nearCompost() { return Math.hypot(player.x - COMPOST_POS.x, player.z - COMPOST_POS.z) < INTERACT_RADIUS; }
   function nearFlowerBed() {
     for (var i = 0; i < FLOWER_BEDS.length; i++) {
       var b = FLOWER_BEDS[i];
@@ -4323,6 +5034,13 @@ export function initGame(opts) {
       if (el.prompt.innerHTML !== html) el.prompt.innerHTML = html;
       return;
     }
+    var portal = nearestPortal();
+    if (portal) {
+      updateToolbarContext(null);
+      html = '<b>E</b> — Ke ' + portal.label;
+      if (el.prompt.innerHTML !== html) el.prompt.innerHTML = html;
+      return;
+    }
     var npc = nearNpc();
     var bedIdx = nearFlowerBed();
     var qPoint = nearQuestPoint();
@@ -4361,17 +5079,29 @@ export function initGame(opts) {
       updateToolbarContext(null); html = '<b>E</b> Keluar ke Kebun Kakek Tono';
     }
     else if (nearHouseDoor()) { updateToolbarContext(null); html = '<b>E</b> Masuk Rumah Kakek'; }
+    else if (currentMap === 'kebun' && Math.hypot(player.x - POND.x, player.z - POND.z) < 4.2) {
+      updateToolbarContext(null);
+      html = fishingUntil > performance.now()
+        ? 'Menunggu ikan menggigit...'
+        : '<b>E</b> Memancing di kolam';
+    }
     else {
       var targetPlot = facedPlot();
       updateToolbarContext(targetPlot);
       var hint = plotHint(targetPlot);
-      html = hint || 'Dekati petak tanaman, hewan, warga, atau pintu rumah.';
+      html = hint || null;
     }
+    if (!html) { el.prompt.style.display = 'none'; return; }
+    el.prompt.style.display = '';
     if (el.prompt.innerHTML !== html) el.prompt.innerHTML = html;
   }
 
-  function spendStamina(tool) {
-    var cost = COST[tool];
+  function farmStaminaCost(tool, count) {
+    var off = Math.min(30, (skillLevel('bertani') - 1) * 3);
+    return Math.max(1, Math.round(COST[tool] * (count || 1) * (1 - off / 100)));
+  }
+  function spendStamina(tool, count) {
+    var cost = farmStaminaCost(tool, count);
     if (state.stamina < cost) {
       toast('Stamina Raka habis. Tidur di depan pintu rumah Kakek untuk memulihkannya.');
       sfx('salah');
@@ -4399,6 +5129,8 @@ export function initGame(opts) {
         doorShop.cx, doorShop.spawnZ, Math.PI);
       return;
     }
+    var portal = nearestPortal();
+    if (portal) { usePortal(portal); return; }
     var qPoint = nearQuestPoint();
     if (qPoint) { doQuestPoint(qPoint); return; }
     var regionThing = nearRegionThing();
@@ -4454,6 +5186,28 @@ export function initGame(opts) {
       fadeTeleport('interior-rumah-kakek', 128, 2.3, Math.PI);
       return;
     }
+    if (currentMap === 'kebun' && Math.hypot(player.x - POND.x, player.z - POND.z) < 4.2 &&
+        !facedPlot()) {
+      if (fishingUntil > performance.now()) return;
+      var waitMs = 2600 * (1 - (skillLevel('memancing') - 1) * 0.05);
+      fishingUntil = performance.now() + waitMs;
+      player.actionAnim = 1;
+      toast('Raka melempar kail ke kolam...', 3000);
+      updatePrompt();
+      setTimeout(function () {
+        fishingUntil = 0;
+        var rare = Math.random() * 100 < 5 + (skillLevel('memancing') - 1) * 2;
+        var item = rare ? 'ikan-langka' : 'ikan';
+        var qty = skillLevel('memancing') >= 6 && Math.random() < 0.15 ? 2 : 1;
+        addItem(item, qty);
+        gainSkillXp('memancing', rare ? 50 : 20);
+        burst(POND.x, 0.5, POND.z, 0x5ec8f2, 14, 1.4, 1.6);
+        sfx('panen');
+        toast('Dapat ' + qty + ' ' + ITEM_NAMES[item] + '! Masuk tas, bisa dijual di Warteg atau Warung Bakso.', 3000);
+        emitState(); updateHUD(); updatePrompt();
+      }, waitMs);
+      return;
+    }
     var plot = facedPlot();
     if (!plot) {
       toast('Tidak ada yang bisa dilakukan di sini. Hadapi petak tanaman, warga, atau pintu rumah.');
@@ -4468,6 +5222,7 @@ export function initGame(opts) {
       plot.stage += 1;
       refreshPlot(plot);
       questAction('fertilize');
+      gainSkillXp('bertani', 5);
       player.actionAnim = 1;
       burst(plot.x, 0.6, plot.z, 0x74b34e, 16, 1.4, 1.8);
       sfx('bibit');
@@ -4479,64 +5234,110 @@ export function initGame(opts) {
       return;
     }
     player.actionAnim = 1;
+    /* Aksi tani multi-petak (skill Bertani): pola mengikuti level,
+       petak tidak valid dilewati, bibit/stamina per petak yang dikerjakan. */
+    var farmTargets = (function () {
+      var size = farmPatternSize();
+      if (size === 1) return [plot];
+      var fx = Math.round(Math.sin(player.angle)), fz = Math.round(Math.cos(player.angle));
+      var offsets = [];
+      if (size === 3) offsets = [[0, 0], [fx, fz], [fx * 2, fz * 2]];
+      else if (size === 5) offsets = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+      else if (size === 9) {
+        for (var a = -1; a <= 1; a++) for (var b = -1; b <= 1; b++) offsets.push([a, b]);
+      } else {
+        for (var c = 0; c < 4; c++) for (var d = 0; d < 4; d++) offsets.push([c - 1, d - 1]);
+      }
+      var list = [];
+      offsets.forEach(function (o) {
+        var col = plot.col + o[0], row = plot.row + o[1];
+        if (col < 0 || row < 0 || col >= GRID || row >= GRID) return;
+        var target = plots[row * GRID + col];
+        if (target && list.indexOf(target) < 0) list.push(target);
+      });
+      return list;
+    })();
     if (state.tool === 'cangkul') {
-      if (plot.status !== 'kosong') { toast('Petak ini sudah tercangkul.'); sfx('salah'); return; }
-      if (!spendStamina('cangkul')) return;
-      plot.status = 'tercangkul'; plot.watered = false;
-      refreshPlot(plot);
-      burst(plot.x, 0.3, plot.z, 0x8a6844, 12, 1.6, 1.6);
+      var diggable = farmTargets.filter(function (t) { return t.status === 'kosong'; });
+      if (!diggable.length) { toast('Petak ini sudah tercangkul.'); sfx('salah'); return; }
+      if (!spendStamina('cangkul', diggable.length)) return;
+      diggable.forEach(function (t) {
+        t.status = 'tercangkul'; t.watered = false; refreshPlot(t);
+        burst(t.x, 0.3, t.z, 0x8a6844, 8, 1.4, 1.4);
+      });
       sfx('cangkul');
-      toast('Petak tercangkul. Sekarang tanam Bibit Kangkung (tombol 2).');
+      gainSkillXp('bertani', 5 * diggable.length);
+      toast(diggable.length + ' petak tercangkul. Sekarang tanam Bibit Kangkung (tombol 2).');
     } else if (state.tool === 'bibit') {
-      if (plot.status === 'kosong') { toast('Cangkul dulu petaknya (tombol 1), baru tanam bibit.'); sfx('salah'); return; }
-      if (plot.status === 'tertanam') { toast('Petak ini sudah ada tanamannya.'); sfx('salah'); return; }
-      if (itemQty('bibit-kangkung') <= 0) {
+      var plantable = farmTargets.filter(function (t) { return t.status === 'tercangkul'; });
+      if (!plantable.length) {
+        toast(plot.status === 'tertanam' ? 'Petak ini sudah ada tanamannya.'
+          : 'Cangkul dulu petaknya (tombol 1), baru tanam bibit.');
+        sfx('salah'); return;
+      }
+      plantable = plantable.slice(0, Math.max(0, itemQty('bibit-kangkung')));
+      if (!plantable.length) {
         toast('Bibit Kangkung di tas habis. Jual hasil panen di kotak gudang, atau rawat yang sudah tertanam.');
-        sfx('salah');
-        return;
+        sfx('salah'); return;
       }
-      if (!spendStamina('bibit')) return;
-      removeItem('bibit-kangkung', 1);
-      plot.status = 'tertanam'; plot.stage = 0;
-      refreshPlot(plot);
-      burst(plot.x, 0.35, plot.z, 0x63d06e, 8, 1.0, 1.1);
+      if (!spendStamina('bibit', plantable.length)) return;
+      plantable.forEach(function (t) {
+        removeItem('bibit-kangkung', 1);
+        t.status = 'tertanam'; t.stage = 0; refreshPlot(t);
+        burst(t.x, 0.35, t.z, 0x63d06e, 6, 1.0, 1.1);
+      });
       sfx('bibit');
-      toast(plot.watered
-        ? 'Bibit kangkung tertanam di tanah basah. Besok tunasnya tumbuh.'
-        : 'Bibit kangkung tertanam. Siram dengan Gembor (tombol 3) supaya tumbuh.');
+      gainSkillXp('bertani', 5 * plantable.length);
+      toast(plantable.length + ' bibit kangkung tertanam. Siram dengan Gembor (tombol 3) supaya tumbuh.');
     } else if (state.tool === 'gembor') {
-      if (plot.status === 'kosong') { toast('Petak kosong belum perlu disiram. Cangkul dulu (tombol 1).'); sfx('salah'); return; }
-      if (plot.watered) { toast('Petak ini sudah basah hari ini.'); sfx('salah'); return; }
-      if (!spendStamina('gembor')) return;
-      plot.watered = true;
-      refreshPlot(plot);
-      if (plot.status === 'tertanam') questAction('water');
-      burst(plot.x, 0.75, plot.z, 0x5ec8f2, 16, 1.3, 0.4);
-      sfx('gembor');
-      toast(plot.status === 'tertanam'
-        ? 'Disiram. ' + STAGE_NAMES[plot.stage] + ' akan tumbuh malam ini.'
-        : 'Petak disiram, tanahnya jadi gelap dan basah.');
-    } else if (state.tool === 'tangan') {
-      if (plot.status !== 'tertanam') { toast('Belum ada tanaman di petak ini.'); sfx('salah'); return; }
-      if (plot.stage < 2) {
-        toast('Kangkungnya masih ' + (plot.stage === 0 ? 'tunas' : 'sedang tumbuh') + '. Siram tiap hari, panen setelah siap.');
-        sfx('salah');
-        return;
+      var waterable = farmTargets.filter(function (t) {
+        return t.status !== 'kosong' && !t.watered;
+      });
+      if (!waterable.length) {
+        toast(plot.status === 'kosong' ? 'Petak kosong belum perlu disiram. Cangkul dulu (tombol 1).'
+          : 'Petak ini sudah basah hari ini.');
+        sfx('salah'); return;
       }
-      if (!spendStamina('tangan')) return;
-      plot.status = 'kosong'; plot.stage = -1; plot.watered = false;
-      refreshPlot(plot);
-      state.harvested += 1;
-      addItem('kangkung', 1);
-      burst(plot.x, 0.7, plot.z, 0xffd93b, 16, 1.8, 2.0);
-      burst(plot.x, 0.7, plot.z, 0x63d06e, 10, 1.4, 1.6);
+      if (!spendStamina('gembor', waterable.length)) return;
+      var wateredPlanted = 0;
+      waterable.forEach(function (t) {
+        t.watered = true; refreshPlot(t);
+        if (t.status === 'tertanam') wateredPlanted += 1;
+        burst(t.x, 0.75, t.z, 0x5ec8f2, 10, 1.3, 0.4);
+      });
+      if (wateredPlanted) questAction('water');
+      sfx('gembor');
+      gainSkillXp('bertani', 3 * waterable.length);
+      toast(waterable.length + ' petak disiram. Tanaman yang disiram akan tumbuh malam ini.');
+    } else if (state.tool === 'tangan') {
+      var harvestable = farmTargets.filter(function (t) {
+        return t.status === 'tertanam' && t.stage >= 2;
+      });
+      if (!harvestable.length) {
+        toast(plot.status !== 'tertanam' ? 'Belum ada tanaman di petak ini.'
+          : 'Kangkungnya masih ' + (plot.stage === 0 ? 'tunas' : 'sedang tumbuh') + '. Siram tiap hari, panen setelah siap.');
+        sfx('salah'); return;
+      }
+      if (!spendStamina('tangan', harvestable.length)) return;
+      var gained = 0;
+      harvestable.forEach(function (t) {
+        t.status = 'kosong'; t.stage = -1; t.watered = false; refreshPlot(t);
+        state.harvested += 1;
+        var qty = 1;
+        if (Math.random() * 100 < (skillLevel('bertani') - 1) * 3) qty = 2;
+        gained += qty;
+        addItem('kangkung', qty);
+        burst(t.x, 0.7, t.z, 0xffd93b, 12, 1.8, 2.0);
+      });
       sfx('panen');
+      gainSkillXp('bertani', 10 * harvestable.length);
       if (!state.firstHarvestDone) {
         state.firstHarvestDone = true;
         updateTreeHealth();
-        toast('Panen pertama! Kangkung masuk tas. Jual di kotak penjualan dekat gudang. Lihat, tunas hijau muncul di pohon rambutan.', 4600);
+        toast('Panen pertama! Kangkung masuk tas. Jual di kotak penjualan dekat gudang. Lihat, tunas hijau muncul di pohon rambutan.', 3000);
       } else {
-        toast('Kangkung dipanen dan masuk tas (sekarang ' + itemQty('kangkung') + ' ikat). Jual di kotak dekat gudang.');
+        toast(gained + ' Kangkung dipanen dari ' + harvestable.length +
+          ' petak dan masuk tas (sekarang ' + itemQty('kangkung') + ' ikat).');
       }
     }
     updateHUD();
@@ -4688,6 +5489,14 @@ export function initGame(opts) {
     if (npc.id === 'nenek') return nenekLines();
     if (npc.id === 'kevin') return kevinLines();
     var lines = NPC_LINES[npc.id] || npc.lines || ['Halo, Raka.'];
+    if (skillLevel('komunikasi') >= 3 && state.talkedToday[npc.id]) {
+      var special = skillLevel('komunikasi') >= 9
+        ? 'Raka, ini rahasia kecil kampung: pohon rambutan Kakek dulu tempat semua anak berkumpul. Kamu menghidupkannya lagi.'
+        : skillLevel('komunikasi') >= 6
+          ? 'Dulu aku juga pernah menyerah pada kebun ini, Raka. Melihatmu tekun membuatku semangat lagi.'
+          : 'Kamu enak diajak ngobrol, Raka. Warga kampung mulai percaya padamu.';
+      return [special];
+    }
     if (state.talkedToday[npc.id]) return [lines[lines.length - 1]];
     return lines;
   }
@@ -4706,77 +5515,111 @@ export function initGame(opts) {
   var questAcceptBtn = document.getElementById('quest-accept-btn');
   var buyBtn = document.getElementById('buy-btn-1');
   var sellBtn = document.getElementById('buy-btn-2');
+  var talkLines = [];
+  var questLines = [];
+  var questPending = null;
+  var showingQuest = false;
+  /* Fase dialog percakapan: 'talk' sapaan, 'quest' topik misi,
+     'choices' pilihan jawaban pemain di sisi kanan. */
+  var dialogPhase = 'talk';
+  var questViewed = false;
+  var NAME_PLATE_COLORS = ['#f6d365', '#86efac', '#93c5fd', '#f9a8d4', '#c4b5fd', '#5eead4', '#fdba74'];
   /* Bubble topik "Tentang …": satu pilihan per entri yang diceritakan
      karakter ini. Menekannya membuka satu potongan info berikutnya dan
      karakter membacakannya; bubble hilang setelah entrinya terbuka penuh. */
   function npcTopicEntries(npc) {
     if (!npc || ALL_NPC_IDS.indexOf(npc.id) < 0) return [];
     return (ENC_TOPICS[npc.id] || [])
-      .map(function (id) { return encEntryById(id); })
+      .map(encEntry)
       .filter(function (e) { return !!e; });
   }
-  function renderTopicButtons() {
+  function renderTopicButtons(choosing) {
     var box = document.getElementById('topic-btns');
     if (!box) return;
     box.innerHTML = '';
-    if (!currentNpc) return;
+    if (!choosing || !currentNpc) return;
     npcTopicEntries(currentNpc).forEach(function (entry) {
-      var pieces = encPiecesOf(ensureEnc(), entry);
-      if (pieces >= entry.fields.length) return;
+      var pieces = encPieces((state.encyclopedia || {}).unlocked || {}, entry);
+      if (pieces >= entry.lines.length) return;
       var btn = document.createElement('button');
       btn.className = 'buy-btn topic-btn';
       btn.textContent = 'Tentang ' + entry.name +
-        (pieces > 0 ? ' (' + pieces + '/' + entry.fields.length + ')' : '');
+        (pieces > 0 ? ' (' + pieces + '/' + entry.lines.length + ')' : '');
       btn.setAttribute('aria-label', 'Tanya tentang ' + entry.name);
       btn.addEventListener('click', function (e) {
         e.stopPropagation(); e.currentTarget.blur(); grabFocus();
         if (!currentNpc || !state.dialogOpen) return;
-        var line = unlockEncEntry(entry.id);
-        var nowPieces = encPiecesOf(ensureEnc(), entry);
-        var lines = [line || entry.fields[entry.fields.length - 1].label + ': ' + entry.fields[entry.fields.length - 1].value];
-        if (nowPieces >= entry.fields.length) {
-          lines.push('Itu semua yang kutahu tentang ' + entry.name +
+        var line = unlockEncyclopedia(entry.id);
+        var nowPieces = encPieces((state.encyclopedia || {}).unlocked || {}, entry);
+        currentLines = [line || entry.lines[entry.lines.length - 1]];
+        if (nowPieces >= entry.lines.length) {
+          currentLines.push('Itu semua yang kutahu tentang ' + entry.name +
             '. Catatan Ensiklopediamu tentangnya sudah lengkap.');
         }
-        showDialogLines(lines, false);
+        dialogPhase = 'talk';
+        state.dialogStep = 0;
+        startDialogLine(currentLines[0]);
+        sfx('bicara');
+        refreshDialogMeta();
       });
       box.appendChild(btn);
     });
   }
-  var talkLines = [];
-  var questLines = [];
-  var questPending = null;
-  var showingQuest = false;
-  var NAME_PLATE_COLORS = ['#b45309', '#15803d', '#1d4ed8', '#be185d', '#7c3aed', '#0f766e', '#c2410c'];
   function refreshDialogMeta() {
     if (!currentNpc) return;
     dialogWho.textContent = currentNpc.name;
     var hash = 0;
     for (var hi = 0; hi < currentNpc.id.length; hi++) hash += currentNpc.id.charCodeAt(hi);
-    dialogWho.style.background = NAME_PLATE_COLORS[hash % NAME_PLATE_COLORS.length];
+    dialogWho.style.color = NAME_PLATE_COLORS[hash % NAME_PLATE_COLORS.length];
     var isPerson = ALL_NPC_IDS.indexOf(currentNpc.id) >= 0;
     dialogHearts.textContent = isPerson ? heartsText(state.friendship[currentNpc.id] || 0) : '';
+    var choosing = dialogPhase === 'choices';
     if (currentNpc.gift && itemQty(currentNpc.gift) > 0) {
-      giftBtn.textContent = 'Beri ' + ITEM_NAMES[currentNpc.gift];
-      giftBtn.style.display = '';
+      giftBtn.textContent = 'Ini kubawakan ' + ITEM_NAMES[currentNpc.gift] + ' untukmu.';
+      giftBtn.style.display = choosing ? '' : 'none';
     } else {
       giftBtn.style.display = 'none';
     }
-    talkBtn.style.display = talkLines.length ? '' : 'none';
-    questBtn.style.display = questLines.length ? '' : 'none';
-    questAcceptBtn.style.display = showingQuest && pendingQuest &&
+    talkBtn.style.display = 'none';
+    questBtn.textContent = questPending && questPending.action.indexOf('accept') === 0
+      ? 'Ada yang bisa kubantu?'
+      : 'Bagaimana kabar permintaanmu?';
+    questBtn.style.display = choosing && questLines.length && !questViewed ? '' : 'none';
+    questAcceptBtn.textContent = 'Siap, aku bantu.';
+    questAcceptBtn.style.display = choosing && questViewed && pendingQuest &&
       pendingQuest.action.indexOf('accept') === 0 ? '' : 'none';
     var hasShop = !!SHOP_COMMERCE[currentNpc.id];
-    buyBtn.style.display = hasShop ? '' : 'none';
-    sellBtn.style.display = hasShop ? '' : 'none';
-    renderTopicButtons();
+    buyBtn.textContent = 'Boleh lihat dagangannya?';
+    sellBtn.textContent = 'Aku mau jual hasil kebunku.';
+    buyBtn.style.display = choosing && hasShop ? '' : 'none';
+    sellBtn.style.display = choosing && hasShop ? '' : 'none';
+    var closeBtn = document.getElementById('dialog-close');
+    if (closeBtn) closeBtn.style.display = choosing ? '' : 'none';
+    renderTopicButtons(choosing);
   }
   function showDialogLines(lines, isQuest) {
     currentLines = lines;
     showingQuest = isQuest;
+    dialogPhase = isQuest ? 'quest' : 'talk';
+    if (isQuest) questViewed = true;
     pendingQuest = isQuest ? questPending : null;
     state.dialogStep = 0;
     startDialogLine(currentLines[0] || '');
+    refreshDialogMeta();
+  }
+  function hasDialogChoices() {
+    if (!currentNpc) return false;
+    if (npcTopicEntries(currentNpc).some(function (entry) {
+      return encPieces((state.encyclopedia || {}).unlocked || {}, entry) < entry.lines.length;
+    })) return true;
+    if (questLines.length && !questViewed) return true;
+    if (questViewed && pendingQuest && pendingQuest.action.indexOf('accept') === 0) return true;
+    if (SHOP_COMMERCE[currentNpc.id]) return true;
+    if (currentNpc.gift && itemQty(currentNpc.gift) > 0) return true;
+    return false;
+  }
+  function enterDialogChoices() {
+    dialogPhase = 'choices';
     refreshDialogMeta();
   }
   talkBtn.addEventListener('click', function (e) {
@@ -4818,15 +5661,16 @@ export function initGame(opts) {
     if ((itemId === 'sabit' || itemId === 'palu') && itemQty(itemId) > 0) {
       return { ok: false, message: ITEM_NAMES[itemId] + ' sudah dimiliki Raka.' };
     }
-    if (state.money < stock.price) {
+    var buyPrice = buyPriceWithSkill(stock.price);
+    if (state.money < buyPrice) {
       sfx('salah');
-      return { ok: false, message: 'Uangmu tidak cukup. ' + ITEM_NAMES[itemId] + ' harganya ' + formatRp(stock.price) + ', uangmu ' + formatRp(state.money) + '.' };
+      return { ok: false, message: 'Uangmu tidak cukup. ' + ITEM_NAMES[itemId] + ' harganya ' + formatRp(buyPrice) + ', uangmu ' + formatRp(state.money) + '.' };
     }
     if (!eatNow && itemQty(itemId) === 0 && state.inventory.length >= 100) {
       sfx('salah');
       return { ok: false, message: 'Tas Raka penuh (100 slot). Jual atau pakai item dulu sebelum membeli ' + ITEM_NAMES[itemId] + '.' };
     }
-    state.money -= stock.price;
+    state.money -= buyPrice;
     var msg;
     if (eatNow && FOOD_STAMINA[itemId]) {
       state.stamina = Math.min(100, state.stamina + FOOD_STAMINA[itemId]);
@@ -4834,7 +5678,7 @@ export function initGame(opts) {
     } else {
       addItem(itemId, 1);
       if (itemId === 'sabit' || itemId === 'palu') state.weapon = itemId;
-      msg = ITEM_NAMES[itemId] + ' dibeli seharga ' + formatRp(stock.price) + ' dan masuk tas. Uang tersisa ' + formatRp(state.money) + '.';
+      msg = ITEM_NAMES[itemId] + ' dibeli seharga ' + formatRp(buyPrice) + ' dan masuk tas. Uang tersisa ' + formatRp(state.money) + '.';
     }
     sfx('panen');
     toast(msg, 3400);
@@ -4844,7 +5688,8 @@ export function initGame(opts) {
   function sellItem(npcId, itemId, all) {
     var shop = SHOP_COMMERCE[npcId];
     if (!shop) return { ok: false, message: 'Toko ini tidak membeli apa-apa.' };
-    var price = shopBuybackPrice(npcId, itemId);
+    var basePrice = shopBuybackPrice(npcId, itemId);
+    var price = basePrice == null ? null : sellPriceWithSkill(itemId, basePrice);
     if (price == null) {
       sfx('salah');
       return { ok: false, message: shop.shopName + ' tidak membeli ' + ITEM_NAMES[itemId] + '.' };
@@ -4868,7 +5713,7 @@ export function initGame(opts) {
     var svc = null;
     shop.services.forEach(function (sv) { if (sv.id === serviceId) svc = sv; });
     if (!svc) return { ok: false, message: 'Layanan itu tidak ada di ' + shop.shopName + '.' };
-    var price = svc.price;
+    var price = buyPriceWithSkill(svc.price);
     if (serviceId === 'potong' && questState('ardi').status === 'done') price = 0;
     if (state.money < price) {
       sfx('salah');
@@ -4996,8 +5841,11 @@ export function initGame(opts) {
     if (!currentNpc || !state.dialogOpen) return;
     if (itemQty(currentNpc.gift) <= 0) return;
     removeItem(currentNpc.gift, 1);
-    state.friendship[currentNpc.id] = Math.min(10, state.friendship[currentNpc.id] + 1);
+    gainSkillXp('komunikasi', 15);
+    state.friendship[currentNpc.id] = Math.min(10, state.friendship[currentNpc.id] + 1 +
+      (Math.random() * 100 < (skillLevel('komunikasi') - 1) * 5 ? 1 : 0));
     currentLines = GIFT_THANKS[currentNpc.id] || ['Wah, terima kasih banyak, Raka!'];
+    dialogPhase = 'talk';
     state.dialogStep = 0;
     startDialogLine(currentLines[0]);
     sfx('panen');
@@ -5007,6 +5855,7 @@ export function initGame(opts) {
   });
   function stepBackNpc(npc) {
     if (!npc || !npc.pos || ALL_NPC_IDS.indexOf(npc.id) < 0) return;
+    if (npc.id === 'nadia' && nadiaWalk.sitState !== 'none') return; /* tetap duduk di bangku */
     var dx = npc.pos.x - player.x, dz = npc.pos.z - player.z;
     var len = Math.hypot(dx, dz);
     if (len < 0.01) { dx = Math.sin(player.angle); dz = Math.cos(player.angle); len = 1; }
@@ -5043,6 +5892,8 @@ export function initGame(opts) {
     pendingQuest = null;
     pendingBossGame = null;
     showingQuest = false;
+    dialogPhase = 'talk';
+    questViewed = false;
     state.dialogStep = 0;
     player.vx = 0;
     player.vz = 0;
@@ -5084,10 +5935,8 @@ export function initGame(opts) {
     q.status = 'offered';
     return {
       lines: [
-        'Misi Biasa — Misi Harian Papan Pengumuman',
-        'Misi harian: panen 1 kangkung hari ini, lalu lapor kembali ke Papan Pengumuman.',
-        'Hadiah misi: Rp2.000.',
-        'Tekan Ambil Misi untuk mengambilnya, atau Nanti Saja. Misi tidak akan terambil otomatis.'
+        'Pengumuman hari ini: panen 1 kangkung hari ini, lalu lapor kembali ke papan ini.',
+        'Hadiahnya Rp2.000. Mau mengambil pekerjaan hari ini?'
       ],
       pending: { action: 'accept-daily' }
     };
@@ -5112,10 +5961,8 @@ export function initGame(opts) {
       gift: null,
       lines: [def.mission],
       questLines: [
-        'Misi Utama — Misi Wilayah ' + def.name,
         def.mission,
-        'Hadiah misi wilayah: ' + ITEM_NAMES[def.resource] + ' x1 + Rp5.000 + kemajuan pohon rambutan.',
-        'Tekan Ambil Misi untuk mengambilnya, atau Nanti Saja. Misi tidak akan terambil otomatis.'
+        'Hadiahnya ' + ITEM_NAMES[def.resource] + ' x1, Rp5.000, dan kemajuan pohon rambutan. Mau membantuku memulihkan wilayah ini?'
       ],
       questPending: { def: def, action: 'accept-region', enter: !!enter }
     });
@@ -5123,11 +5970,6 @@ export function initGame(opts) {
   }
   function openDialog(npc) {
     questAction('talk:' + npc.id);
-    /* Ensiklopedia bertahap: bicara pertama kali membuka potongan
-       pertama entri karakter; ketuk pintu rumah membuka potongan
-       pertama entri bangunannya. Sisanya lewat bubble "Tentang …". */
-    if (ENC_NPC_DIRECT[npc.id]) unlockEncEntry(ENC_NPC_DIRECT[npc.id]);
-    if (ENC_KNOCK_BUILDING[npc.id]) unlockEncEntry(ENC_KNOCK_BUILDING[npc.id]);
     currentNpc = npc;
     talkLines = npcLines(npc);
     var questDialog = npc.questLines
@@ -5137,11 +5979,11 @@ export function initGame(opts) {
     questLines = questDialog ? questDialog.lines : [];
     questPending = questDialog ? questDialog.pending : null;
     state.dialogOpen = true;
+    questViewed = false;
     dialogEl.classList.add('open');
-    /* Misi baru/berjalan ditampilkan dulu; tombol Bicara/Misi/Beli/Jual
-       di kaki dialog adalah pilihan interaksinya. */
-    if (questLines.length) showDialogLines(questLines, true);
-    else showDialogLines(talkLines, false);
+    /* Percakapan biasa dulu: NPC menyapa beberapa baris subjudul,
+       topik misi/toko muncul sebagai pilihan jawaban sesudahnya. */
+    showDialogLines(talkLines.length ? talkLines : questLines, !talkLines.length);
     sfx('bicara');
     updatePrompt();
   }
@@ -5149,23 +5991,32 @@ export function initGame(opts) {
     if (!state.dialogOpen) return;
     if (!dialogTyping.done) { completeDialogLine(); return; }
     state.dialogStep += 1;
+    if (state.dialogStep >= currentLines.length && dialogPhase !== 'choices' &&
+        hasDialogChoices() &&
+        !(pendingQuest && pendingQuest.action.indexOf('complete') === 0)) {
+      enterDialogChoices();
+      return;
+    }
     if (state.dialogStep >= currentLines.length) {
       var finishedNpc = currentNpc;
       state.dialogOpen = false;
       dialogEl.classList.remove('open');
       if (currentNpc && ALL_NPC_IDS.indexOf(currentNpc.id) >= 0 && !state.talkedToday[currentNpc.id]) {
         state.talkedToday[currentNpc.id] = true;
+        gainSkillXp('komunikasi', 10);
+        /* Berkenalan membuka potongan pertama tentang dirinya saja;
+           sisanya lewat bubble topik "Tentang …" sedikit demi sedikit. */
+        if (!encPieces((state.encyclopedia || {}).unlocked || {},
+            encEntry('karakter-' + currentNpc.id) || { lines: [1] })) {
+          unlockEncyclopedia('karakter-' + currentNpc.id);
+        }
         var before = state.friendship[currentNpc.id] || 0;
-        state.friendship[currentNpc.id] = Math.min(10, before + 1);
+        state.friendship[currentNpc.id] = Math.min(10, before + 1 +
+          (Math.random() * 100 < (skillLevel('komunikasi') - 1) * 5 ? 1 : 0));
         if (state.friendship[currentNpc.id] > before) {
           toast('Pertemanan dengan ' + currentNpc.name + ' naik. ' + heartsText(state.friendship[currentNpc.id]));
         }
         emitState();
-      }
-      /* Ensiklopedia: entri yang diceritakan NPC ini terbuka
-         sesudah percakapannya selesai. */
-      if (finishedNpc && ENC_MENTIONS[finishedNpc.id]) {
-        ENC_MENTIONS[finishedNpc.id].forEach(function (id) { unlockEncEntry(id); });
       }
       currentNpc = null;
       currentLines = [];
@@ -5173,6 +6024,8 @@ export function initGame(opts) {
       questLines = [];
       questPending = null;
       showingQuest = false;
+      dialogPhase = 'talk';
+      questViewed = false;
       state.dialogStep = 0;
       if (pendingQuest) {
         var pq = pendingQuest;
@@ -5184,7 +6037,7 @@ export function initGame(opts) {
       if (pendingBossGame) {
         var bossRegion = pendingBossGame;
         pendingBossGame = null;
-        onEvent({ type: 'minigame', region: bossRegion });
+        onEvent({ type: 'minigame', region: bossRegion, fightLevel: skillLevel('bertarung') });
       }
       stepBackNpc(finishedNpc);
       updatePrompt();
@@ -5234,7 +6087,12 @@ export function initGame(opts) {
       state.flowerPicked = [false, false];
       state.fertilizerMode = false;
       if (currentMap === 'interior-rumah-kakek') { player.x = 126.6; player.z = -1.2; }
-      else { currentMap = 'kebun'; player.x = HOUSE.doorX; player.z = HOUSE.doorZ + 0.55; }
+      else {
+        currentMap = 'kebun'; player.x = HOUSE.doorX; player.z = HOUSE.doorZ + 0.55;
+        loadMapRoute('kebun').then(function () {
+          refreshRouteGroundVisibility(); publishOriginalAssets(elapsed);
+        }).catch(function () {});
+      }
       player.faceX = 0; player.faceZ = 1; player.angle = 0;
       resetNadiaToSchedule(); /* ganti hari: Nadia mulai lagi di kebun pagi hari */
       updateHUD();
@@ -5260,23 +6118,24 @@ export function initGame(opts) {
     var r = 0.34;
     if (forPlayer) {
       /* tepi map: hanya titik teleport yang bisa dilewati */
-      if (currentMap === 'kebun') {
-        if (x < -19.5 || x > 16.8 || z < -10.2) return true;
-        if (z > 13.45 && !(x > 3.7 && x < 5.6)) return true;
-      } else if (currentMap === 'taman') {
-        if (x < -17.6 || z < 13.45 && !(x > 3.7 && x < 5.6)) return true;
-        if (z > 36.75 && !(x > 6.25 && x < 8.15)) return true;
-        if (x > 13.55 && Math.abs(z - 23) >= 1.05) return true;
-      } else if (currentMap === 'rumah-sultan') {
-        if (x > 24.1 && Math.abs(z - 23) >= 1.2) return true;
-        if (z < 16 || z > 30) return true;
-        if (x < 13.55 && Math.abs(z - 23) >= 1.05) return true;
-      } else if (currentMap === 'jalan') {
-        if (z < 36.75 && !(x > 6.25 && x < 8.15)) return true;
+      var route = currentRoute();
+      if (route && route.surround !== 'interior' && route.surround !== 'wilayah') {
+        var rb = routeBounds(route);
+        if (x < rb[0] + 0.45 || x > rb[1] - 0.45 ||
+            z < rb[2] + 0.45 || z > rb[3] - 0.45) return true;
       }
+      /* Berhenti tepat di tepi area bermain bermakna; latar kosong
+         di luarnya tidak bisa dimasuki. Gerbang hanya berpindah
+         map lewat E di petak gerbangnya. */
+      if (PLAY_BOUNDS[currentMap] &&
+          !insidePlayBounds(x, z, currentMap, -0.35)) return true;
+      if (route && route.surround === 'interior' &&
+          (Math.abs(x - route.centerX) > route.width / 2 - 0.6 ||
+           Math.abs(z - route.centerZ) > route.depth / 2 - 0.6)) return true;
     }
     for (var cci = 0; cci < CIRCLE_COLLIDERS.length; cci++) {
       var cc = CIRCLE_COLLIDERS[cci];
+      if (forPlayer && cc.x <= 60 && mapIdForPoint(cc.x, cc.z) !== currentMap) continue;
       if (Math.hypot(x - cc.x, z - cc.z) < cc.r + r) return true;
     }
     if (x > 130) {
@@ -5303,45 +6162,48 @@ export function initGame(opts) {
       return false;
     }
     if (x <= 60) {
-      if (x < -38.5 || x > 39.5) return true;
-      if (z < FENCE.zNorth + 0.55 || z > 56.2) return true;
-      /* pagar kebun: gerbang selatan terbuka di x sekitar 4.65 */
-      if (Math.abs(z - FENCE.zSouth) < 0.32 && x > -FENCE.x - 0.3 && x < FENCE.x + 0.3 &&
+      if (x < -52 || x > 52) return true;
+      if (z < -27 || z > 63) return true;
+      /* pagar kebun: gerbang selatan terbuka di x sekitar 4.65;
+         hanya menabrak pemain saat map aktif Kebun */
+      if ((!forPlayer || currentMap === 'kebun') && Math.abs(z - FENCE.zSouth) < 0.32 && x > -FENCE.x - 0.3 && x < FENCE.x + 0.3 &&
           !(x > 3.75 && x < 5.55)) return true;
-      if (z > FENCE.zNorth - 0.3 && z < FENCE.zSouth + 0.3 &&
+      if ((!forPlayer || currentMap === 'kebun') && z > FENCE.zNorth - 0.3 && z < FENCE.zSouth + 0.3 &&
           (Math.abs(x + FENCE.x) < 0.32 || Math.abs(x - FENCE.x) < 0.32)) return true;
     }
     for (var bi = 0; bi < BUILDINGS.length; bi++) {
       var bld = BUILDINGS[bi];
+      if (forPlayer && bld.x <= 60 && mapIdForPoint(bld.x, bld.z) !== currentMap) continue;
       if (Math.abs(x - bld.x) < bld.w / 2 + r &&
           Math.abs(z - bld.z) < bld.d / 2 + r) return true;
     }
+    var kebunObjects = !forPlayer || currentMap === 'kebun';
     /* rumah (teras boleh dimasuki sampai depan pintu) */
-    if (Math.abs(x - HOUSE.x) < HOUSE.w / 2 + r && z > HOUSE.z - HOUSE.d / 2 - r && z < HOUSE.z + HOUSE.d / 2 + 0.12) return true;
+    if (kebunObjects && Math.abs(x - HOUSE.x) < HOUSE.w / 2 + r && z > HOUSE.z - HOUSE.d / 2 - r && z < HOUSE.z + HOUSE.d / 2 + 0.12) return true;
     /* gudang */
-    if (Math.abs(x - SHED.x) < SHED.w / 2 + r && Math.abs(z - SHED.z) < SHED.d / 2 + r) return true;
+    if (kebunObjects && Math.abs(x - SHED.x) < SHED.w / 2 + r && Math.abs(z - SHED.z) < SHED.d / 2 + r) return true;
     /* kolam (elips) */
     var pdx = (x - POND.x) / (POND.rx + 0.18), pdz = (z - POND.z) / (POND.rz + 0.18);
-    if (pdx * pdx + pdz * pdz < 1) return true;
+    if (kebunObjects && pdx * pdx + pdz * pdz < 1) return true;
     /* batang pohon */
-    if (Math.hypot(x - TREE.x, z - TREE.z) < 0.85) return true;
+    if (kebunObjects && Math.hypot(x - TREE.x, z - TREE.z) < 0.85) return true;
     /* Warga bukan penghalang keras: separation lunak di updateNpcs
        membuat mereka menyingkir, jadi Raka tidak bisa terjebak NPC. */
-    if (Math.hypot(x - SHIP_POS.x, z - SHIP_POS.z) < 0.85) return true;
-    if (Math.hypot(x - COMPOST_POS.x, z - COMPOST_POS.z) < 0.95) return true;
+    if (kebunObjects && Math.hypot(x - SHIP_POS.x, z - SHIP_POS.z) < 0.85) return true;
+    if (kebunObjects && Math.hypot(x - COMPOST_POS.x, z - COMPOST_POS.z) < 0.95) return true;
     /* pagar kandang: gerbang timur terbuka */
     var inPenX = x > PEN.x1 - 0.25 && x < PEN.x2 + 0.25;
     var inPenZ = z > PEN.z1 - 0.25 && z < PEN.z2 + 0.25;
-    if (inPenZ && Math.abs(x - PEN.x1) < 0.2) return true;
-    if (inPenZ && Math.abs(x - PEN.x2) < 0.2 && !(z > PEN.gateZ1 && z < PEN.gateZ2)) return true;
-    if (inPenX && (Math.abs(z - PEN.z1) < 0.2 || Math.abs(z - PEN.z2) < 0.2)) return true;
+    if (kebunObjects && inPenZ && Math.abs(x - PEN.x1) < 0.2) return true;
+    if (kebunObjects && inPenZ && Math.abs(x - PEN.x2) < 0.2 && !(z > PEN.gateZ1 && z < PEN.gateZ2)) return true;
+    if (kebunObjects && inPenX && (Math.abs(z - PEN.z1) < 0.2 || Math.abs(z - PEN.z2) < 0.2)) return true;
     for (var ai = 0; ai < animalActors.length; ai++) {
       if (animalActors[ai] === ignoreActor) continue;
       var ar = animalActors[ai].data.kind === 'sapi' ? 0.78 : 0.55;
       if (Math.hypot(x - animalActors[ai].data.x, z - animalActors[ai].data.z) < ar) return true;
     }
     /* taman bunga */
-    for (var i = 0; i < FLOWER_BEDS.length; i++) {
+    for (var i = 0; kebunObjects && i < FLOWER_BEDS.length; i++) {
       var b = FLOWER_BEDS[i];
       if (Math.abs(x - b.x) < b.w / 2 + r * 0.7 && Math.abs(z - b.z) < b.d / 2 + r * 0.7) return true;
     }
@@ -5361,18 +6223,21 @@ export function initGame(opts) {
     }
     if (joyVec.active && (joyVec.x !== 0 || joyVec.z !== 0)) { x = joyVec.x; z = joyVec.z; }
     var len = Math.hypot(x, z);
-    if (len > 1) { x /= len; z /= len; }
+    if (len > 1) { x /= len; z /= len; } /* diagonal penuh = x0,7071 per sumbu: sama cepat dengan lurus */
     return { x: x, z: z, mag: Math.min(1, len) };
   }
 
   var camTarget = new THREE.Vector3(player.x, 0.8, player.z);
-  var PLAYER_MAX_SPEED = 2.6;          /* unit/detik, jalan santai tapi sigap */
-  var PLAYER_ACCEL = PLAYER_MAX_SPEED / 0.08;  /* penuh dalam ~0,08 detik */
-  var PLAYER_DECEL = PLAYER_MAX_SPEED / 0.07;  /* berhenti responsif */
+  var PLAYER_WALK_SPEED = 3.2;         /* unit/detik (referensi Stardew) */
+  var PLAYER_RUN_SPEED = 4.6;          /* unit/detik: Shift / joystick penuh */
+  var PLAYER_ACCEL = PLAYER_RUN_SPEED / 0.15;
+  var PLAYER_DECEL = PLAYER_RUN_SPEED / 0.16;
   function updatePlayer(dt, t) {
     var iv = (state.dialogOpen || state.sleeping || externalPaused) ? { x: 0, z: 0, mag: 0 } : inputVector(dt);
-    var desiredVx = iv.x * PLAYER_MAX_SPEED;
-    var desiredVz = iv.z * PLAYER_MAX_SPEED;
+    var running = keys['shift'] || iv.mag > 0.92;
+    var maxSpeed = running ? PLAYER_RUN_SPEED : PLAYER_WALK_SPEED;
+    var desiredVx = iv.x * maxSpeed;
+    var desiredVz = iv.z * maxSpeed;
     var dvx = desiredVx - player.vx;
     var dvz = desiredVz - player.vz;
     var dvLen = Math.hypot(dvx, dvz);
@@ -5390,7 +6255,6 @@ export function initGame(opts) {
     var nz = player.z + player.vz * dt;
     if (!collide(nx, player.z, null, true)) player.x = nx; else player.vx = 0;
     if (!collide(player.x, nz, null, true)) player.z = nz; else player.vz = 0;
-    checkPortals();
     if (iv.mag > 0.2 && !state.dialogOpen && !state.sleeping && !externalPaused) {
       if (stuckTime === 0) { stuckStart.x = player.x; stuckStart.z = player.z; }
       stuckTime += dt;
@@ -5421,37 +6285,19 @@ export function initGame(opts) {
       player.faceZ = Math.cos(snap);
     }
     raka.root.rotation.y = player.angle;
-    var speedRatio = Math.min(1, speedNow / PLAYER_MAX_SPEED);
+    /* Kemiringan badan saat berbelok, dari kecepatan sudut hadap. */
+    var playerAngleDelta = player.angle - (player._lastAngle == null ? player.angle : player._lastAngle);
+    while (playerAngleDelta > Math.PI) playerAngleDelta -= Math.PI * 2;
+    while (playerAngleDelta < -Math.PI) playerAngleDelta += Math.PI * 2;
+    player._lastAngle = player.angle;
+    var playerTurnTarget = dt > 0
+      ? Math.max(-1, Math.min(1, playerAngleDelta / dt / 3.2)) : 0;
+    player.turnLean += (playerTurnTarget - player.turnLean) * (1 - Math.exp(-8 * dt));
     if (speedNow > 0.02) player.walkPhase += dt * (2.4 + speedNow * 2.45);
-    var swing = Math.sin(player.walkPhase) * 0.42 * Math.pow(speedRatio, 0.7);
-    var idle = Math.sin(t * 2.1) * 0.035;
-    raka.legL.rotation.x = swing;
-    raka.legR.rotation.x = -swing;
-    var actionSwing = 0;
     if (player.actionAnim > 0) {
       player.actionAnim = Math.max(0, player.actionAnim - dt * 2.6);
-      actionSwing = Math.sin((1 - player.actionAnim) * Math.PI) * -1.15;
     }
-    raka.armL.rotation.x = -swing * 0.8 + idle;
-    raka.armR.rotation.x = swing * 0.8 - idle + actionSwing;
-    raka.armL.rotation.z = -0.16;
-    raka.armR.rotation.z = 0.16 + (player.actionAnim > 0 ? Math.sin((1 - player.actionAnim) * Math.PI) * 0.25 : 0);
-    var bob = !reducedMotion ? Math.abs(Math.sin(player.walkPhase)) * 0.028 * speedRatio : 0;
-    raka.root.position.set(player.x, bob, player.z);
-    raka.body.rotation.x = 0.045 * speedRatio + (speedRatio < 0.05 ? Math.sin(t * 1.7) * 0.015 : 0);
-    raka.head.rotation.z = Math.sin(player.walkPhase) * 0.025 * speedRatio;
-
-    /* Kakek bernapas pelan, tongkat diam */
-    kakek.body.position.y = Math.sin(t * 1.5) * 0.012;
-    kakek.head.rotation.y = Math.sin(t * 0.45) * 0.16;
-    /* menghadap Raka kalau dekat */
-    if (nearKakek()) {
-      var ka = Math.atan2(player.x - KAKEK_POS.x, player.z - KAKEK_POS.z);
-      var kd = ka - kakek.root.rotation.y;
-      while (kd > Math.PI) kd -= Math.PI * 2;
-      while (kd < -Math.PI) kd += Math.PI * 2;
-      kakek.root.rotation.y += kd * Math.min(1, dt * 5);
-    }
+    raka.root.position.set(player.x, 0, player.z);
     updateNpcs(dt, t);
     updateAnimals(dt, t);
     updateRegions(dt, t);
@@ -5472,6 +6318,9 @@ export function initGame(opts) {
     }
   }
   function tryMoveNpc(npc, nx, nz, minOther) {
+    if (nx <= 60 && !Object.keys(PLAY_BOUNDS).some(function (id) {
+      return insidePlayBounds(nx, nz, id, 0.3);
+    })) return false;
     if (collide(nx, nz)) return false;
     for (var i = 0; i < NPCS.length; i++) {
       if (NPCS[i] === npc) continue;
@@ -5484,7 +6333,7 @@ export function initGame(opts) {
   }
   function separateNpcs(dt) {
     NPCS.forEach(function (npc) {
-      if (!npc.home && ['nadia', 'bima', 'sari'].indexOf(npc.id) < 0) {
+      if (!npc.home && ['nadia', 'bima', 'sari', 'nenek'].indexOf(npc.id) < 0) {
         npc.home = { x: npc.pos.x, z: npc.pos.z };
       }
     });
@@ -5500,6 +6349,7 @@ export function initGame(opts) {
     /* Raka mendorong NPC perlahan; NPC menyingkir, jalan selalu terbuka. */
     if (!state.dialogOpen) {
       NPCS.forEach(function (npc) {
+        if (npc.id === 'nadia' && nadiaWalk.sitState !== 'none') return;
         var dx = npc.pos.x - player.x, dz = npc.pos.z - player.z;
         var d = Math.hypot(dx, dz);
         if (d >= 0.82) return;
@@ -5517,6 +6367,7 @@ export function initGame(opts) {
     for (var i = 0; i < NPCS.length; i++) {
       for (var j = i + 1; j < NPCS.length; j++) {
         var a = NPCS[i], b = NPCS[j];
+        if ((a.id === 'nadia' || b.id === 'nadia') && nadiaWalk.sitState !== 'none') continue;
         var dx2 = b.pos.x - a.pos.x, dz2 = b.pos.z - a.pos.z;
         var d2 = Math.hypot(dx2, dz2);
         if (d2 >= 0.88) continue;
@@ -5648,14 +6499,44 @@ export function initGame(opts) {
       nadiaWalk.zone = scheduleZone;
     }
     nadiaWalk.moving = false;
-    if (!frozen && distPlayer > 1.55) {
+    nadiaNpc.lookTarget = null;
+    if (nadiaWalk.sitState === 'sitting' && scheduleZone !== 'taman') {
+      nadiaWalk.sitState = 'standing'; /* jadwal pindah: berdiri dulu */
+    }
+    if (nadiaWalk.sitState === 'sitting') {
+      /* Meluncur halus dari titik depan bangku ke kursi. */
+      var sitK = 1 - Math.exp(-5 * dt);
+      nadiaNpc.pos.x += (NADIA_BENCH.seat.x - nadiaNpc.pos.x) * sitK;
+      nadiaNpc.pos.z += (NADIA_BENCH.seat.z - nadiaNpc.pos.z) * sitK;
+      if (nadiaNpc.vel) { nadiaNpc.vel.x = 0; nadiaNpc.vel.z = 0; }
+      if (!frozen) {
+        nadiaWalk.sitTimer -= dt;
+        if (nadiaWalk.sitTimer <= 0) nadiaWalk.sitState = 'standing';
+      }
+    } else if (nadiaWalk.sitState === 'standing') {
+      if (!frozen) {
+        var standK = 1 - Math.exp(-5 * dt);
+        nadiaNpc.pos.x += (NADIA_BENCH.approach.x - nadiaNpc.pos.x) * standK;
+        nadiaNpc.pos.z += (NADIA_BENCH.approach.z - nadiaNpc.pos.z) * standK;
+        if (Math.hypot(NADIA_BENCH.approach.x - nadiaNpc.pos.x,
+            NADIA_BENCH.approach.z - nadiaNpc.pos.z) < 0.06) {
+          nadiaNpc.pos.x = NADIA_BENCH.approach.x;
+          nadiaNpc.pos.z = NADIA_BENCH.approach.z;
+          nadiaWalk.sitState = 'none';
+          nadiaWalk.strollTarget =
+            (nadiaWalk.strollTarget + 1) % NADIA_STROLL.taman.length;
+          nadiaWalk.pause = 0.8;
+        }
+      }
+    } else if (!frozen && distPlayer > 1.55) {
       var dest = null;
-      var speed = 0.55;
+      var speed = 0.9;
       if (nadiaWalk.route.length) {
         dest = nadiaWalk.route[0];
         speed = 1.75; /* kecepatan jalan normal antar tempat */
       } else if (nadiaWalk.pause > 0) {
         nadiaWalk.pause -= dt;
+        nadiaNpc.lookTarget = NADIA_LOOK[scheduleZone] || null;
       } else {
         dest = NADIA_STROLL[scheduleZone][nadiaWalk.strollTarget];
       }
@@ -5676,9 +6557,16 @@ export function initGame(opts) {
               nadiaWalk.strollTarget = 1;
               nadiaWalk.pause = 2.2;
             }
+          } else if (scheduleZone === 'taman' &&
+              Math.hypot(dest.x - NADIA_BENCH.approach.x,
+                dest.z - NADIA_BENCH.approach.z) < 0.01) {
+            nadiaWalk.sitState = 'sitting';
+            nadiaWalk.sitTimer = 7;
+            nadiaWalk.pause = 0;
           } else {
-            nadiaWalk.strollTarget = nadiaWalk.strollTarget === 1 ? 0 : 1;
-            nadiaWalk.pause = 2.6;
+            nadiaWalk.strollTarget =
+              (nadiaWalk.strollTarget + 1) % NADIA_STROLL[scheduleZone].length;
+            nadiaWalk.pause = 2.8;
           }
         } else {
           var nadiaSpeed = steerNpc(nadiaNpc, dest, speed, dt);
@@ -5687,58 +6575,138 @@ export function initGame(opts) {
         }
       }
     }
-    if (!nadiaWalk.moving) brakeNpc(nadiaNpc, dt);
-    var nSwing = nadiaWalk.moving ? Math.sin(nadiaWalk.phase) * 0.5 : 0;
-    nadia.legL.rotation.x = nSwing;
-    nadia.legR.rotation.x = -nSwing;
-    nadia.armL.rotation.x = -nSwing * 0.7;
-    nadia.armR.rotation.x = nSwing * 0.7;
-    nadia.root.position.set(nadiaNpc.pos.x, nadiaWalk.moving && !reducedMotion ? Math.abs(Math.sin(nadiaWalk.phase)) * 0.04 : 0, nadiaNpc.pos.z);
-    if (distPlayer <= 2.3 && !nadiaWalk.moving) faceToward(nadia, nadiaNpc.pos.x, nadiaNpc.pos.z, dt);
-    /* Nenek & Kevin: bernapas, menghadap Raka kalau dekat */
-    nenek.body.position.y = Math.sin(t * 1.4 + 1) * 0.012;
-    nenek.head.rotation.y = Math.sin(t * 0.4) * 0.14;
-    if (Math.hypot(player.x - NENEK_POS.x, player.z - NENEK_POS.z) < 2.4) {
-      faceToward(nenek, NENEK_POS.x, NENEK_POS.z, dt);
-    }
-    kevin.body.position.y = Math.sin(t * 1.8 + 2) * 0.01;
-    kevin.head.rotation.z = Math.sin(t * 0.9) * 0.05;
-    kevin.armR.rotation.x = Math.sin(t * 1.8) * 0.06;
-    if (Math.hypot(player.x - KEVIN_POS.x, player.z - KEVIN_POS.z) < 2.4) {
-      faceToward(kevin, KEVIN_POS.x, KEVIN_POS.z, dt);
-    }
+    if (!nadiaWalk.moving && nadiaWalk.sitState === 'none') brakeNpc(nadiaNpc, dt);
+    nadia.root.position.set(nadiaNpc.pos.x, 0, nadiaNpc.pos.z);
     /* Bima & Sari berkejar-kejaran mengelilingi plaza terbuka dengan
-       kemudi smooth yang sama; berhenti halus saat Raka mendekat. */
+       kemudi smooth yang sama; berhenti halus saat Raka mendekat.
+       Pose tubuhnya digerakkan renderer dari kecepatan nyata. */
     var kidAngle = t * 0.55;
     [[bimaNpc, 0], [sariNpc, 2.4]].forEach(function (pair) {
       var kid = pair[0], off = pair[1];
       var a = kidAngle + off;
       var kx = -0.35 + Math.cos(a) * 1.5, kz = 23 + Math.sin(a) * 1.5;
       var nearKid = Math.hypot(player.x - kid.pos.x, player.z - kid.pos.z) < 2.2;
-      var kidSpeed = 0;
-      if (!frozen && !nearKid) kidSpeed = steerNpc(kid, { x: kx, z: kz }, 1.55, dt);
-      else kidSpeed = brakeNpc(kid, dt);
-      if (kid.phase == null) kid.phase = off * 4;
-      kid.phase += dt * kidSpeed * 6.5;
-      var kSwing = kidSpeed > 0.05 ? Math.sin(kid.phase) * 0.7 * Math.min(1, kidSpeed / 1.2) : 0;
-      kid.person.legL.rotation.x = kSwing;
-      kid.person.legR.rotation.x = -kSwing;
-      kid.person.armL.rotation.x = -kSwing * 0.8;
-      kid.person.armR.rotation.x = kSwing * 0.8;
-      kid.person.root.position.set(kid.pos.x,
-        (kidSpeed > 0.05 && !reducedMotion) ? Math.abs(Math.sin(kid.phase)) * 0.05 : 0,
-        kid.pos.z);
-      if (nearKid && kidSpeed < 0.05) faceToward(kid.person, kid.pos.x, kid.pos.z, dt);
-    });
-    /* pekerja toko: bernapas dan menghadap Raka */
-    NPCS.forEach(function (npc, idx) {
-      if (['kakek', 'nadia', 'nenek', 'kevin', 'bima', 'sari'].indexOf(npc.id) >= 0) return;
-      npc.person.body.position.y = Math.sin(t * 1.6 + idx) * 0.011;
-      if (Math.hypot(player.x - npc.pos.x, player.z - npc.pos.z) < 2.4) {
-        faceToward(npc.person, npc.pos.x, npc.pos.z, dt);
-      }
+      if (!frozen && !nearKid) steerNpc(kid, { x: kx, z: kz }, 1.55, dt);
+      else brakeNpc(kid, dt);
+      kid.person.root.position.set(kid.pos.x, 0, kid.pos.z);
     });
     separateNpcs(dt);
+  }
+
+
+  /* ================= Animasi prosedural NPC =================
+     Engine menentukan mode dan fase dari gerak nyata; renderer
+     menggerakkan rig aset asli (kepala/badan/lengan/kaki) tiap frame. */
+  var NPC_HOME_FACING = {
+    kakek: -0.7, nenek: 0.35, kevin: -0.9,
+    budi: Math.PI / 2, ratna: Math.PI / 2, dimas: Math.PI / 2, putri: Math.PI / 2,
+    hendra: -Math.PI / 2, clara: -Math.PI / 2,
+    herman: 0, jaya: 0, yuni: 0, slamet: 0, ardi: -0.5, dewi: 0,
+    riko: 0, maya: 0, rina: 0, fajar: 0
+  };
+  var NPC_WORK_KIND = {
+    herman: 'arrange', jaya: 'arrange', yuni: 'stir', slamet: 'stir',
+    ardi: 'snip', dewi: 'fold', riko: 'scan', maya: 'scan',
+    rina: 'scan', fajar: 'scan'
+  };
+  function npcAnimStyle(id) {
+    if (id === 'bima' || id === 'sari') return 'kid';
+    if (id === 'kakek' || id === 'nenek') return 'cane';
+    if (id === 'kevin') return 'confident';
+    if (NPC_WORK_KIND[id]) return 'worker';
+    return 'villager';
+  }
+  function ensureNpcAnim(npc) {
+    if (npc.animState) return npc.animState;
+    var hash = 0;
+    for (var i = 0; i < npc.id.length; i++) hash += npc.id.charCodeAt(i) * (i + 3);
+    var seed = (hash % 97) / 9.7 + 0.4;
+    var facing = NPC_HOME_FACING[npc.id] != null
+      ? NPC_HOME_FACING[npc.id]
+      : (npc.person ? npc.person.root.rotation.y : 0);
+    npc.facingAngle = facing;
+    npc.animState = {
+      mode: 'idle', phase: seed * 1.7, speed: 0, speedRatio: 0,
+      turnLean: 0, seed: seed, talkAmount: 0, workAmount: 0,
+      style: npcAnimStyle(npc.id),
+      workKind: NPC_WORK_KIND[npc.id] || 'none',
+      lastX: npc.pos.x, lastZ: npc.pos.z, lastFacing: facing
+    };
+    return npc.animState;
+  }
+  function normalizeAngleDiff(diff) {
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return diff;
+  }
+  function updateNpcAnimations(dt, t) {
+    var now = performance.now() / 1000;
+    NPCS.concat(EXTRA_TALK).forEach(function (npc) {
+      if (ALL_NPC_IDS.indexOf(npc.id) < 0) return;
+      var anim = ensureNpcAnim(npc);
+      var dx = npc.pos.x - anim.lastX, dz = npc.pos.z - anim.lastZ;
+      var dist = Math.hypot(dx, dz);
+      if (dist > 1.2) dist = 0; /* teleport/jadwal ulang: bukan langkah */
+      anim.lastX = npc.pos.x;
+      anim.lastZ = npc.pos.z;
+      var speed = dt > 0 ? Math.min(3, dist / dt) : 0;
+      anim.speed = speed;
+      anim.speedRatio = Math.min(1, speed / 1.7);
+      var sitting = npc.id === 'nadia' && nadiaWalk.sitState !== 'none';
+      if (speed > 0.03 && !sitting) {
+        anim.phase += dist * (anim.style === 'kid' ? 4.3 : 3.8);
+      }
+      var distPlayer = Math.hypot(player.x - npc.pos.x, player.z - npc.pos.z);
+      var dialogActive = state.dialogOpen && currentNpc === npc;
+      var bubbleActive = !!(npc.bubble && npc.bubble.until > now &&
+        npcBodyVisible(npc));
+      if (sitting) anim.mode = 'sit';
+      else if (speed > 0.08) anim.mode = 'walk';
+      else if (dialogActive || bubbleActive) anim.mode = 'talk';
+      else if (anim.style === 'worker') anim.mode = 'work';
+      else anim.mode = 'idle';
+      anim.talkAmount = dialogActive
+        ? (!dialogTyping.done ? 1 : (dialogPhase === 'choices' ? 0.35 : 0.65))
+        : (bubbleActive ? 0.8 : 0);
+      anim.workAmount = anim.mode === 'work' ? 1 : 0;
+
+      /* Arah hadap: jalan mengikuti kecepatan, bicara menghadap Raka,
+         diam kembali ke arah asal atau titik aktivitasnya. */
+      var velSpeed = npc.vel ? Math.hypot(npc.vel.x, npc.vel.z) : 0;
+      var targetFacing = npc.facingAngle;
+      var turnRate = 3.5;
+      if (sitting) {
+        targetFacing = NADIA_BENCH.facing;
+        if (dialogActive || bubbleActive) {
+          var toPlayer = Math.atan2(player.x - npc.pos.x, player.z - npc.pos.z);
+          var seatDiff = normalizeAngleDiff(toPlayer - NADIA_BENCH.facing);
+          targetFacing = NADIA_BENCH.facing +
+            Math.max(-0.6, Math.min(0.6, seatDiff));
+        }
+        turnRate = 4;
+      } else if (velSpeed > 0.08) {
+        targetFacing = Math.atan2(npc.vel.x, npc.vel.z);
+        turnRate = 9;
+      } else if (dialogActive || bubbleActive || distPlayer < 2.4) {
+        targetFacing = Math.atan2(player.x - npc.pos.x, player.z - npc.pos.z);
+        turnRate = 6;
+      } else if (npc.lookTarget) {
+        targetFacing = Math.atan2(npc.lookTarget.x - npc.pos.x,
+          npc.lookTarget.z - npc.pos.z);
+        turnRate = 3.5;
+      } else if (NPC_HOME_FACING[npc.id] != null && distPlayer >= 3.2) {
+        targetFacing = NPC_HOME_FACING[npc.id];
+        turnRate = 2.5;
+      }
+      var facingDiff = normalizeAngleDiff(targetFacing - npc.facingAngle);
+      npc.facingAngle += facingDiff * (1 - Math.exp(-turnRate * dt));
+      if (npc.person) npc.person.root.rotation.y = npc.facingAngle;
+      var angleDelta = normalizeAngleDiff(npc.facingAngle - anim.lastFacing);
+      anim.lastFacing = npc.facingAngle;
+      var turnTarget = dt > 0
+        ? Math.max(-1, Math.min(1, angleDelta / dt / 2.4)) : 0;
+      anim.turnLean += (turnTarget - anim.turnLean) * (1 - Math.exp(-8 * dt));
+    });
   }
 
   function updateCamera(dt) {
@@ -5746,8 +6714,15 @@ export function initGame(opts) {
     var dist = aspect < 0.75 ? 19.5 : (aspect < 1.15 ? 16.5 : 14.2);
     var height = dist * 0.86;   /* kemiringan sekitar 48 derajat */
     var back = dist * 0.78;
-    var tx = player.x, tz = player.z;
-    var k = reducedMotion ? 1 : 1 - Math.exp(-8.5 * dt); /* kamera rapat, tidak terasa diseret */
+    var tx = player.x + player.vx * 0.22, tz = player.z + player.vz * 0.22; /* lookahead arah jalan */
+    var camRoute = currentRoute();
+    if (camRoute) {
+      var cb = routeBounds(camRoute);
+      var margin = camRoute.surround === 'interior' ? 1 : 6;
+      tx = Math.max(cb[0] - margin, Math.min(cb[1] + margin, tx));
+      tz = Math.max(cb[2] - margin, Math.min(cb[3] + margin, tz));
+    }
+    var k = reducedMotion ? 1 : 1 - Math.exp(-6.8 * dt); /* kamera teredam mengikuti */
     camTarget.x += (tx - camTarget.x) * k;
     camTarget.z += (tz - camTarget.z) * k;
     camTarget.y = 0.8;
@@ -5886,6 +6861,8 @@ export function initGame(opts) {
   /* Kirim transformasi engine ke komponen aset asli tiap frame. */
   function publishOriginalAssets(t) {
     assetBridge.time = t;
+    assetBridge.activeMap = currentMap;
+    refreshRouteGroundVisibility();
     var zonesNow = activeAssetZones();
     if (zonesNow.join('|') !== assetBridge.activeZones.join('|') || !mapZonesClassified) {
       assetBridge.activeZones = zonesNow;
@@ -5893,31 +6870,52 @@ export function initGame(opts) {
       applyMapZoneVisibility(zonesNow);
     }
     assetBridge.player = {
-      x: player.x, y: raka.root.position.y, z: player.z,
+      x: player.x, y: 0, z: player.z,
       rotationY: player.angle, visible: true,
       walkPhase: player.walkPhase,
-      speedRatio: Math.min(1, Math.hypot(player.vx, player.vz) / PLAYER_MAX_SPEED),
+      speedRatio: Math.min(1, Math.hypot(player.vx, player.vz) / PLAYER_RUN_SPEED), /* maks lari 4,6 unit/dtk */
       actionAnim: player.actionAnim,
-      moving: player.moving
+      moving: player.moving,
+      turnLean: player.turnLean || 0
     };
+    var npcAnimationAudit = {};
     NPCS.concat(EXTRA_TALK).forEach(function (npc) {
       if (ALL_NPC_IDS.indexOf(npc.id) < 0) return;
-      var defaultRotation = ['budi', 'ratna', 'dimas', 'putri'].indexOf(npc.id) >= 0
-        ? Math.PI / 2
-        : (['hendra', 'clara'].indexOf(npc.id) >= 0 ? -Math.PI / 2 : 0);
+      var anim = ensureNpcAnim(npc);
       assetBridge.people[npc.id] = {
         x: npc.pos.x,
-        y: npc.person ? npc.person.root.position.y : 0,
+        y: npc.baseY || 0,
         z: npc.pos.z,
-        rotationY: npc.person ? npc.person.root.rotation.y : defaultRotation,
-        visible: true
+        rotationY: npc.facingAngle,
+        visible: npcOnActiveMap(npc),
+        animation: {
+          mode: anim.mode,
+          phase: anim.phase,
+          speedRatio: anim.speedRatio,
+          turnLean: anim.turnLean,
+          seed: anim.seed,
+          talkAmount: anim.talkAmount,
+          workAmount: anim.workAmount,
+          style: anim.style,
+          workKind: anim.workKind
+        }
+      };
+      npcAnimationAudit[npc.id] = {
+        mode: anim.mode,
+        speedRatio: Math.round(anim.speedRatio * 100) / 100,
+        map: npcMapId(npc)
       };
     });
+    document.body.dataset.npcAnimation = JSON.stringify(npcAnimationAudit);
     assetBridge.animals = animalActors.map(function (a) {
       return {
         id: a.data.id, kind: a.data.kind, variant: a.data.variant,
-        x: a.data.x, y: a.root.position.y, z: a.data.z,
-        rotationY: a.root.rotation.y, visible: true, phase: a.phase
+        x: a.data.x, y: 0, z: a.data.z,
+        rotationY: a.root.rotation.y, visible: true, phase: a.phase,
+        speedRatio: Math.min(1, (a.speedNow || 0) / 0.55),
+        moving: !!a.moving,
+        turnLean: a.turnLean || 0,
+        seed: a.seed || 0.6
       };
     });
     var monsters = [];
@@ -6003,7 +7001,7 @@ export function initGame(opts) {
     }
     NPCS.concat(EXTRA_TALK).forEach(function (npc) {
       if (!npc.knock && npc.id !== 'papan' &&
-          ['nadia', 'bima', 'sari'].indexOf(npc.id) < 0) {
+          ['nadia', 'bima', 'sari', 'nenek'].indexOf(npc.id) < 0) {
         standingPointClear(npc.pos, 'NPC ' + npc.id);
       }
       /* tidak ada karakter berdiri di dalam objek */
@@ -6012,6 +7010,23 @@ export function initGame(opts) {
           npc.pos.x.toFixed(2) + ',' + npc.pos.z.toFixed(2));
       }
     });
+    /* Daftar validasi titik berdiri semua NPC per map: map pemilik,
+       posisi, ketinggian dasar (tanah/lantai, bukan atap), dan bebas
+       collision. Dipakai bukti audit. */
+    document.body.dataset.npcValidation = JSON.stringify(
+      NPCS.concat(EXTRA_TALK).filter(function (npc) {
+        return ALL_NPC_IDS.indexOf(npc.id) >= 0;
+      }).map(function (npc) {
+        var y = npc.person ? npc.person.root.position.y : 0;
+        return {
+          id: npc.id, map: npcMapId(npc),
+          x: Math.round(npc.pos.x * 100) / 100,
+          z: Math.round(npc.pos.z * 100) / 100,
+          y: Math.round(y * 100) / 100,
+          diDalamObjek: collide(npc.pos.x, npc.pos.z),
+          tanahOk: y >= 0 && y <= 0.4
+        };
+      }));
     /* orbit Bima/Sari dan rute Nadia bebas objek */
     for (var ka = 0; ka < 24; ka++) {
       var kang = ka / 24 * Math.PI * 2;
@@ -6031,11 +7046,7 @@ export function initGame(opts) {
     Object.keys(NADIA_NODES).forEach(function (id) {
       standingPointClear(NADIA_NODES[id], 'Node Nadia ' + id);
     });
-    Object.keys(NADIA_STROLL).forEach(function (id) {
-      NADIA_STROLL[id].forEach(function (pt) {
-        standingPointClear(pt, 'Titik Nadia ' + id);
-      });
-    });
+    /* Titik jalan Nadia memang berada di jalur jalan; cukup bebas objek. */
     /* Penempatan objek statis: kotak lantai tidak berpotongan dan
        berjarak bebas minimum 0,5 unit (tajuk pohon dihitung). */
     var placements = [];
@@ -6066,12 +7077,16 @@ export function initGame(opts) {
     [16.2, 20.8, 25.4, 30, 34.6].forEach(function (hz, i) {
       place('taman', 'rumah-warga-' + i, -14.8, hz, 4.2, 2.8);
     });
-    place('rumah-sultan', 'rumah-sultan', 17.8, 23, 6.2, 4.8);
-    place('rumah-sultan', 'taman-pribadi', 20.3, 18.6, 2.6, 1.1);
-    place('rumah-sultan', 'gudang-sultan', 22.35, 20.3, 1.3, 1.1);
-    place('rumah-sultan', 'kebun-kevin', 20.3, 26.7, 2.6, 1.1);
-    place('rumah-sultan', 'bangku-halaman', 21.9, 23.9, 0.55, 1.75);
-    place('rumah-sultan', 'gerbang-timur', 23.6, 23, 0.4, 2.8);
+    place('rumah-sultan', 'rumah-sultan', 20, 23, 9, 6);
+    place('rumah-sultan', 'taman-bunga-1', 17.5, 16.5, 4.4, 1.5);
+    place('rumah-sultan', 'taman-bunga-2', 17.5, 18.8, 4.4, 1.3);
+    place('rumah-sultan', 'air-mancur', 23.5, 16.6, 2.6, 2.6);
+    place('rumah-sultan', 'gazebo', 27.5, 17.5, 2.3, 2.3);
+    place('rumah-sultan', 'gudang-sultan', 26.5, 26.8, 2.6, 2.2);
+    place('rumah-sultan', 'kolam-hias', 22.5, 29.5, 3.1, 3.1);
+    place('rumah-sultan', 'kebun-kevin-1', 17.2, 27.4, 4.2, 1.1);
+    place('rumah-sultan', 'kebun-kevin-2', 17.2, 29.1, 4.2, 1.1);
+    place('rumah-sultan', 'gerbang-timur', 26.5, 23, 0.4, 2.8);
     SHOPS.forEach(function (shop, i) {
       place('jalan', 'toko-' + shop.id, shop.cx, 39.2, 4.35, 3.4);
       if (i < SHOPS.length - 1 && i !== 5) {
@@ -6112,17 +7127,256 @@ export function initGame(opts) {
     else console.info('[Kebun Raka map audit] ' + routes.length + ' rute bersih');
   })();
 
+
+  /* ================= Garis jejak tujuan misi =================
+     Titik-titik berdenyut di atas tanah dari Raka menuju target misi
+     yang dilacak (default Misi Utama aktif), mengikuti koridor jalan
+     lewat graf titik jalan; bila target di map lain, jejak mengarah ke
+     gerbang/pintu teleport yang benar lalu berlanjut di map tujuan. */
+  var TRAIL_NODES = [
+    ['kebun', 0, 0.95], ['kebun', 4.65, 5], ['kebun', 4.65, 9.2],
+    ['kebun', -8.6, -3], ['kebun', -10, 3], ['kebun', 8, 0],
+    ['kebun', -14, 12.5], ['kebun', -17.2, 12.5],
+    ['taman', 4.65, 15], ['taman', 4.65, 23], ['taman', 0, 23],
+    ['taman', -10.9, 23], ['taman', -10.9, 16.2], ['taman', -10.9, 34.6],
+    ['taman', 7.2, 34.6], ['taman', 7.2, 36], ['taman', 12.5, 23],
+    ['rumah-sultan', 14.6, 23], ['rumah-sultan', 18, 23], ['rumah-sultan', 25.2, 23],
+    ['jalan', 7.2, 38.5], ['jalan', 7.2, 42.5], ['jalan', -25, 42.5],
+    ['jalan', 0, 42.5], ['jalan', 25, 42.5], ['jalan', 36.8, 52]
+  ];
+  INTERIORS.forEach(function (it) {
+    var id = it.cx === 80 ? 'interior-warteg' : it.cx === 96 ? 'interior-barbershop' : 'interior-indomaret';
+    TRAIL_NODES.push([id, it.cx, 2.5], [id, it.cx, 0]);
+  });
+  TRAIL_NODES.push(['interior-rumah-kakek', 128, 2.3], ['interior-rumah-kakek', 128, 0]);
+  REGIONS.forEach(function (def) {
+    TRAIL_NODES.push(
+      ['wilayah-' + def.id + '-luar', def.cx, 4],
+      ['wilayah-' + def.id + '-luar', def.cx, 0],
+      ['wilayah-' + def.id + '-luar', def.cx, -4],
+      ['wilayah-' + def.id + '-dalam', def.cx + 15, 4],
+      ['wilayah-' + def.id + '-dalam', def.cx + 15, 0]
+    );
+  });
+  /* Gerbang antar map: [dari, ke, x, z] titik teleport di map asal. */
+  var TRAIL_GATES = [
+    ['kebun', 'taman', 4.65, 9.85], ['taman', 'kebun', 4.65, 14],
+    ['taman', 'jalan', 7.2, 36.15], ['jalan', 'taman', 7.2, 38],
+    ['taman', 'rumah-sultan', 13.25, 23], ['rumah-sultan', 'taman', 14.2, 23],
+    ['kebun', 'interior-rumah-kakek', HOUSE.doorX, HOUSE.doorZ],
+    ['interior-rumah-kakek', 'kebun', 128, 2.6],
+    ['kebun', 'wilayah-rawa-luar', -17.2, 12.5],
+    ['wilayah-rawa-luar', 'kebun', 140, 5.2],
+    ['rumah-sultan', 'wilayah-gua-mata-luar', 26.2, 23],
+    ['wilayah-gua-mata-luar', 'rumah-sultan', 200, 5.2]
+  ];
+  SHOPS.forEach(function (shop) {
+    if (!shop.interior) return;
+    var id = shop.cx === -18 ? 'interior-warteg' : shop.cx === -3.6 ? 'interior-barbershop' : 'interior-indomaret';
+    var cx = id === 'interior-warteg' ? 80 : id === 'interior-barbershop' ? 96 : 112;
+    TRAIL_GATES.push(['jalan', id, shop.cx, 41.55], [id, 'jalan', cx, 2.8]);
+  });
+  REGIONS.forEach(function (def) {
+    TRAIL_GATES.push(
+      ['wilayah-' + def.id + '-luar', 'wilayah-' + def.id + '-dalam', def.cx, -4.85],
+      ['wilayah-' + def.id + '-dalam', 'wilayah-' + def.id + '-luar', def.cx + 15, 5.2]
+    );
+    if (def.id !== 'rawa' && def.id !== 'gua-mata') {
+      var home = mapIdForPoint(def.entrance.x, def.entrance.z);
+      TRAIL_GATES.push(
+        [home, 'wilayah-' + def.id + '-luar', def.entrance.x, def.entrance.z],
+        ['wilayah-' + def.id + '-luar', home, def.cx, 5.2]
+      );
+    }
+  });
+  function trailGateToward(fromMap, toMap) {
+    /* BFS antar map, kembalikan gerbang pertama dari map asal. */
+    if (fromMap === toMap) return null;
+    var queue = [[fromMap, null]];
+    var seen = {};
+    seen[fromMap] = true;
+    while (queue.length) {
+      var cur = queue.shift();
+      for (var i = 0; i < TRAIL_GATES.length; i++) {
+        var gate = TRAIL_GATES[i];
+        if (gate[0] !== cur[0] || seen[gate[1]]) continue;
+        var first = cur[1] || gate;
+        if (gate[1] === toMap) return first;
+        seen[gate[1]] = true;
+        queue.push([gate[1], first]);
+      }
+    }
+    return null;
+  }
+  function npcMapId(npc) {
+    if (npc.id === 'yuni') return 'interior-warteg';
+    if (npc.id === 'ardi') return 'interior-barbershop';
+    if (npc.id === 'rina') return 'interior-indomaret';
+    return mapIdForPoint(npc.pos.x, npc.pos.z);
+  }
+  function trackedQuestTarget() {
+    if (trackedQuestId === 'none') return null; /* Berhenti Ikuti */
+    var summaries = questSummary();
+    var chosen = null;
+    summaries.forEach(function (q) {
+      if (q.status !== 'active') return;
+      if (trackedQuestId && q.npc === trackedQuestId) chosen = q;
+    });
+    if (!chosen) {
+      summaries.forEach(function (q) {
+        if (!chosen && q.status === 'active' && q.category === 'main') chosen = q;
+      });
+    }
+    if (!chosen) {
+      summaries.forEach(function (q) {
+        if (!chosen && q.status === 'active') chosen = q;
+      });
+    }
+    if (!chosen) return null;
+    var isMain = chosen.category === 'main';
+    if (chosen.npc.indexOf('wilayah-') === 0) {
+      var rdef = REGION_BY_ID[chosen.npc.slice(8)];
+      if (rdef) return { x: rdef.entrance.x, z: rdef.entrance.z, map: mapIdForPoint(rdef.entrance.x, rdef.entrance.z), main: isMain };
+    }
+    if (chosen.npc === 'papan-harian') {
+      return { x: 2.4, z: 19.6, map: 'taman', main: false };
+    }
+    var def = QUEST_BY_NPC[chosen.npc];
+    if (def) {
+      var q = questState(def.npc);
+      var st = questStage(def, q);
+      if (st.type === 'points' && st.points) {
+        for (var i = 0; i < st.points.length; i++) {
+          if (!q.flags['p' + q.stage + '_' + i]) {
+            return { x: st.points[i].x, z: st.points[i].z, map: mapIdForPoint(st.points[i].x, st.points[i].z), main: isMain };
+          }
+        }
+      }
+      if (st.type === 'region' && REGION_BY_ID[st.region]) {
+        var rd = REGION_BY_ID[st.region];
+        return { x: rd.entrance.x, z: rd.entrance.z, map: mapIdForPoint(rd.entrance.x, rd.entrance.z), main: isMain };
+      }
+      if (st.type === 'talkTo' && st.target) {
+        var targetNpc = null;
+        NPCS.concat(EXTRA_TALK).forEach(function (n) { if (n.id === st.target) targetNpc = n; });
+        if (targetNpc) return { x: targetNpc.pos.x, z: targetNpc.pos.z, map: npcMapId(targetNpc), main: isMain };
+      }
+    }
+    var npc = null;
+    NPCS.concat(EXTRA_TALK).forEach(function (n) { if (n.id === chosen.npc) npc = n; });
+    if (npc) return { x: npc.pos.x, z: npc.pos.z, map: npcMapId(npc), main: isMain };
+    return null;
+  }
+  var trailDots = [];
+  var trailMat = new THREE.MeshBasicMaterial({
+    color: 0xfacc15, transparent: true, opacity: 0.9, depthTest: false
+  });
+  (function buildTrailDots() {
+    var geo = new THREE.CircleGeometry(0.17, 14);
+    for (var i = 0; i < 72; i++) {
+      var dot = new THREE.Mesh(geo, trailMat);
+      dot.rotation.x = -Math.PI / 2;
+      dot.position.y = 0.07;
+      dot.renderOrder = 15;
+      dot.visible = false;
+      dot.userData.dynamicZone = true;
+      world.add(dot);
+      trailDots.push(dot);
+    }
+  })();
+  var trailTimer = 0;
+  function updateTrail(dt, t) {
+    trailTimer -= dt;
+    var pulse = reducedMotion ? 1 : 0.82 + Math.sin(t * 5) * 0.22;
+    trailDots.forEach(function (dot, i) {
+      if (dot.visible) dot.scale.setScalar(pulse * (1 - (i % 4) * 0.08));
+    });
+    if (trailTimer > 0) return;
+    trailTimer = 0.3;
+    var target = (state.dialogOpen || state.sleeping) ? null : trackedQuestTarget();
+    if (!target) {
+      trailDots.forEach(function (dot) { dot.visible = false; });
+      return;
+    }
+    trailMat.color.setHex(target.main ? 0xfacc15 : 0xfff3c4);
+    var dest = target;
+    if (target.map !== currentMap) {
+      var gate = trailGateToward(currentMap, target.map);
+      if (gate) dest = { x: gate[2], z: gate[3] };
+    }
+    /* jalur koridor: simpul terdekat pemain -> simpul terdekat tujuan
+       (Dijkstra kecil di map aktif), bukan garis lurus menembus bangunan */
+    var nodes = TRAIL_NODES.filter(function (n) { return n[0] === currentMap; });
+    function nearestNode(x, z) {
+      var best = -1, bestD = Infinity;
+      nodes.forEach(function (n, i) {
+        var d = Math.hypot(n[1] - x, n[2] - z);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      return best;
+    }
+    var path = [[player.x, player.z]];
+    if (nodes.length) {
+      var start = nearestNode(player.x, player.z);
+      var end = nearestNode(dest.x, dest.z);
+      var dist = nodes.map(function () { return Infinity; });
+      var prev = nodes.map(function () { return -1; });
+      var done = nodes.map(function () { return false; });
+      dist[start] = 0;
+      for (var iter = 0; iter < nodes.length; iter++) {
+        var u = -1, du = Infinity;
+        nodes.forEach(function (_n, i) { if (!done[i] && dist[i] < du) { du = dist[i]; u = i; } });
+        if (u < 0) break;
+        done[u] = true;
+        nodes.forEach(function (n, v) {
+          if (done[v]) return;
+          var w = Math.hypot(n[1] - nodes[u][1], n[2] - nodes[u][2]);
+          if (w > 16) return; /* hanya koridor antar simpul berdekatan */
+          if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = u; }
+        });
+      }
+      var chain = [];
+      var cur = end;
+      while (cur >= 0) { chain.unshift(nodes[cur]); cur = prev[cur]; }
+      chain.forEach(function (n) { path.push([n[1], n[2]]); });
+    }
+    path.push([dest.x, dest.z]);
+    /* taburkan titik tiap ~0,9 unit sepanjang jalur */
+    var placed = 0;
+    for (var seg = 0; seg < path.length - 1 && placed < trailDots.length; seg++) {
+      var ax = path[seg][0], az = path[seg][1];
+      var bx = path[seg + 1][0], bz = path[seg + 1][1];
+      var len = Math.hypot(bx - ax, bz - az);
+      var steps = Math.max(1, Math.floor(len / 0.9));
+      for (var si = seg === 0 ? 1 : 0; si < steps && placed < trailDots.length; si++) {
+        var f = si / steps;
+        var dot = trailDots[placed++];
+        dot.position.set(ax + (bx - ax) * f, 0.07, az + (bz - az) * f);
+        dot.visible = true;
+      }
+    }
+    for (var rest = placed; rest < trailDots.length; rest++) {
+      trailDots[rest].visible = false;
+    }
+    document.body.dataset.trailTarget = JSON.stringify({
+      map: target.map, x: target.x, z: target.z, main: target.main, dots: placed
+    });
+  }
+
   /* ================= Minimap ================= */
   var visitedMaps = {};
   try {
     JSON.parse(localStorage.getItem('kebun-raka-visited-maps') || '[]')
       .forEach(function (id) { visitedMaps[id] = true; });
   } catch (e) { visitedMaps = {}; }
+  /* Batas geografi persis dimensi terkunci tiap route:
+     Kebun 60x50, Kampung Tengah 70x50, Kawasan Sultan 60x40,
+     Jalan Kampung 100x30. */
   var MAP_BOUNDS = {
-    'kebun': [-19.5, 16.8, -10.2, 13.45],
-    'taman': [-17.6, 13.55, 13.45, 36.75],
-    'rumah-sultan': [13.55, 24, 16, 30],
-    'jalan': [-38.5, 39.5, 36.75, 56.2]
+    'kebun': [-30, 30, -25, 25],
+    'taman': [-37, 33, 0, 50],
+    'rumah-sultan': [-11, 49, 3, 43],
+    'jalan': [-50, 50, 31, 61]
   };
   function drawMinimap() {
     var canvas = document.getElementById('minimap');
@@ -6148,13 +7402,13 @@ export function initGame(opts) {
     g.fillRect(0, 0, cw, ch);
     /* skema kampung: utara selalu di atas */
     var pad = 6;
-    var sx = function (x) { return pad + (x + 40) / 80 * (cw - pad * 2); };
-    var sz = function (z) { return pad + (z + 16) / 74 * (ch - pad * 2); };
+    var sx = function (x) { return pad + (x + 55) / 110 * (cw - pad * 2); };
+    var sz = function (z) { return pad + (z + 28) / 92 * (ch - pad * 2); };
     var zones = [
-      ['kebun', -19.5, -10.2, 16.8, 13.45, '#4d8f3a', 'Kebun'],
-      ['taman', -17.6, 13.45, 13.55, 36.75, '#63a844', 'Kampung Tengah'],
-      ['rumah-sultan', 13.55, 16, 24, 30, '#a98a4a', 'Kawasan Sultan'],
-      ['jalan', -38.5, 36.75, 39.5, 56.2, '#5b6b7a', 'Jalan Kampung']
+      ['kebun', -30, -25, 30, 25, '#4d8f3a', 'Kebun'],
+      ['taman', -37, 0, 33, 50, '#63a844', 'Kampung Tengah'],
+      ['rumah-sultan', -11, 3, 49, 43, '#a98a4a', 'Kawasan Sultan'],
+      ['jalan', -50, 31, 50, 61, '#5b6b7a', 'Jalan Kampung']
     ];
     zones.forEach(function (zone) {
       var id = zone[0];
@@ -6164,6 +7418,15 @@ export function initGame(opts) {
       g.strokeStyle = currentMap === id ? '#facc15' : 'rgba(255,247,232,0.5)';
       g.lineWidth = currentMap === id ? 2.5 : 1;
       g.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      var pb2 = PLAY_BOUNDS[id];
+      if (pb2 && visitedMaps[id]) {
+        g.strokeStyle = 'rgba(255,255,255,0.95)';
+        g.lineWidth = 1.4;
+        g.setLineDash([4, 3]);
+        g.strokeRect(sx(pb2[0]), sz(pb2[2]),
+          sx(pb2[1]) - sx(pb2[0]), sz(pb2[3]) - sz(pb2[2]));
+        g.setLineDash([]);
+      }
       if (cw > 200) {
         g.fillStyle = '#fff7e8';
         g.font = 'bold 11px Trebuchet MS, sans-serif';
@@ -6171,28 +7434,16 @@ export function initGame(opts) {
         g.fillText(visitedMaps[id] ? zone[6] : '?', (x1 + x2) / 2, (y1 + y2) / 2 + 4);
       }
     });
-    /* ikon bangunan penting: hanya tampil setelah Peta Emas Kampung
-       didapat dari melengkapi kategori Bangunan ensiklopedia */
-    if (itemQty('peta-emas') > 0) {
-      g.fillStyle = '#fff3d6';
-      SHOPS.forEach(function (shop) {
-        g.fillRect(sx(shop.cx) - 2, sz(39.2) - 2, 4, 4);
-      });
-      [16.2, 20.8, 25.4, 30, 34.6].forEach(function (hz) {
-        g.fillRect(sx(-14.8) - 2, sz(hz) - 2, 4, 4);
-      });
-      g.fillRect(sx(17.8) - 2.5, sz(23) - 2.5, 5, 5);   /* Rumah Sultan */
-      g.fillRect(sx(-8.6) - 2.5, sz(-6.4) - 2.5, 5, 5); /* Rumah Kakek */
-      if (cw > 200) {
-        g.font = '10px Trebuchet MS, sans-serif';
-        g.textAlign = 'center';
-        SHOPS.forEach(function (shop) {
-          g.fillText('🏪', sx(shop.cx), sz(39.2) - 4);
-        });
-        g.fillText('🏰', sx(17.8), sz(23) - 5);
-        g.fillText('🏡', sx(-8.6), sz(-6.4) - 5);
-      }
-    }
+    /* ikon bangunan penting */
+    g.fillStyle = '#fff3d6';
+    SHOPS.forEach(function (shop) {
+      g.fillRect(sx(shop.cx) - 2, sz(39.2) - 2, 4, 4);
+    });
+    [16.2, 20.8, 25.4, 30, 34.6].forEach(function (hz) {
+      g.fillRect(sx(-14.8) - 2, sz(hz) - 2, 4, 4);
+    });
+    g.fillRect(sx(17.8) - 2.5, sz(23) - 2.5, 5, 5);   /* Rumah Sultan */
+    g.fillRect(sx(-8.6) - 2.5, sz(-6.4) - 2.5, 5, 5); /* Rumah Kakek */
     g.fillStyle = '#2f7d3a';
     g.beginPath(); g.arc(sx(0), sz(-1.2), 3.5, 0, Math.PI * 2); g.fill(); /* rambutan */
     g.fillStyle = '#5ec8f2';
@@ -6297,6 +7548,9 @@ export function initGame(opts) {
       updateCamera(dt);
       updateCanopy(dt);
       assetBridge.occluderTargets = updateOccluders(dt);
+      updateSpeechBubbles(dt);
+      updateNpcAnimations(dt, t);
+      updateTrail(dt, t);
       updateParticles(dt);
 
       /* ikan berenang */
@@ -6343,6 +7597,7 @@ export function initGame(opts) {
   }
 
   window.addEventListener('resize', function () {
+    if (destroyed) return;
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -6395,12 +7650,8 @@ export function initGame(opts) {
       }),
       regions: JSON.parse(JSON.stringify(state.regions)),
       weapon: state.weapon,
-      encyclopedia: {
-        unlocked: state.encyclopedia ? state.encyclopedia.unlocked.slice() : [],
-        milestones: state.encyclopedia ? state.encyclopedia.milestones.slice() : [],
-        pieces: state.encyclopedia && state.encyclopedia.pieces ? Object.assign({}, state.encyclopedia.pieces) : {}
-      },
-      skillsXp: Object.assign({}, state.skillsXp || {}),
+      skills: JSON.parse(JSON.stringify(state.skills)),
+      minigameRecords: Object.assign({}, state.minigameRecords || {}),
       map: currentMap,
       area: currentAreaName()
     };
@@ -6444,15 +7695,16 @@ export function initGame(opts) {
       } : defaultRegionState(def);
       regionState(def.id);
     });
+    state.minigameRecords = Object.assign({}, s.minigameRecords || {});
+    state.encyclopedia = s.encyclopedia ? JSON.parse(JSON.stringify(s.encyclopedia)) : { unlocked: {}, milestones: {} };
+    Object.keys(SKILL_NAMES).forEach(function (id) {
+      var saved = s.skills && s.skills[id];
+      state.skills[id] = saved
+        ? { level: Math.max(1, Math.min(10, saved.level || 1)), xp: Math.max(0, saved.xp || 0) }
+        : { level: 1, xp: 0 };
+    });
     state.weapon = s.weapon && itemQty(s.weapon) > 0 ? s.weapon :
       (itemQty('sabit') > 0 ? 'sabit' : (itemQty('palu') > 0 ? 'palu' : null));
-    state.encyclopedia = s.encyclopedia ? {
-      unlocked: Array.isArray(s.encyclopedia.unlocked) ? s.encyclopedia.unlocked.slice() : [],
-      milestones: Array.isArray(s.encyclopedia.milestones) ? s.encyclopedia.milestones.slice() : [],
-      pieces: s.encyclopedia.pieces && typeof s.encyclopedia.pieces === 'object' ? Object.assign({}, s.encyclopedia.pieces) : {}
-    } : { unlocked: [], milestones: [], pieces: {} };
-    state.skillsXp = Object.assign(
-      { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 }, s.skillsXp || {});
     refreshRegions();
     state.dialogOpen = false;
     state.sleeping = false;
@@ -6478,11 +7730,17 @@ export function initGame(opts) {
       nadiaWalk.route = [];
       nadiaWalk.nextNode = null;
       nadiaWalk.pause = 0;
+      nadiaWalk.sitState = 'none';
+      nadiaWalk.sitTimer = 0;
     } else {
       resetNadiaToSchedule(); /* simpanan lama: posisi dari jam tersimpan */
     }
     currentMap = s.map || mapIdForPoint(s.player.x, s.player.z);
-    encyclopediaOnEnterMap(currentMap);
+    loadMapRoute(currentMap).then(function (route) {
+      refreshRouteGroundVisibility();
+      publishOriginalAssets(elapsed);
+      onEvent({ type: 'area', name: mapName(currentMap), blurb: route ? route.blurb : '' });
+    }).catch(function () { /* tanah route menyusul saat teleport */ });
     var playerSpot = findOpenSpot(s.player.x, s.player.z); /* save lama di dalam objek dipindah */
     player.x = playerSpot.x;
     player.z = playerSpot.z;
@@ -6512,14 +7770,19 @@ export function initGame(opts) {
       firstHarvestDone: false, compostAvailable: true,
       flowerPicked: [false, false],
       nadia: { x: 8.2, z: 0.2 }, quests: {}, dialogSeen: {}, hairColor: 0, animals: [], regions: {}, weapon: null,
-      encyclopedia: { unlocked: [], milestones: [], pieces: {} },
-      skillsXp: { bertani: 0, bertarung: 0, berternak: 0, memancing: 0, komunikasi: 0 },
+      skills: { bertani: { level: 1, xp: 0 }, bertarung: { level: 1, xp: 0 }, berternak: { level: 1, xp: 0 }, memancing: { level: 1, xp: 0 }, komunikasi: { level: 1, xp: 0 } },
+      minigameRecords: {}, encyclopedia: { unlocked: {}, milestones: {} },
       map: 'kebun', area: 'Kebun Kakek Tono'
     };
   }
 
   /* ================= Mulai ================= */
   REGIONS.forEach(function (def) { regionState(def.id); });
+  loadMapRoute(currentMap).then(function (route) {
+    refreshRouteGroundVisibility();
+    publishOriginalAssets(elapsed);
+    onEvent({ type: 'area', name: mapName(currentMap), blurb: route ? route.blurb : '' });
+  }).catch(function () {});
   refreshRegions();
   updateHUD();
   setTool('cangkul');
@@ -6537,10 +7800,6 @@ export function initGame(opts) {
   return {
     snapshot: snapshot,
     restore: restore,
-    encyclopediaVisitShop: function (npcId) {
-      var id = ENC_SHOP_UNLOCKS[npcId];
-      if (id) unlockEncEntry(id);
-    },
     newGame: function () { restore(newGameState()); },
     toast: toast,
     grabFocus: grabFocus,
@@ -6572,8 +7831,61 @@ export function initGame(opts) {
     buyAnimal: buyAnimal,
     completeBossGame: completeBossGame,
     releaseQuest: releaseQuest,
+    acceptQuestFromPanel: function (npcId) {
+      if (npcId === 'papan-harian') {
+        var daily = dailyQuestState();
+        if (daily.status === 'available' || daily.status === 'offered') {
+          daily.status = 'active';
+          daily.acceptedDay = state.day;
+          daily.flags.base = state.harvested;
+          trackedQuestId = 'papan-harian';
+          toast('Misi diambil: Misi Harian Papan Pengumuman.', 3000);
+          emitState(); updatePrompt();
+        }
+        return;
+      }
+      if (npcId.indexOf('wilayah-') === 0) {
+        var rdef = REGION_BY_ID[npcId.slice(8)];
+        if (rdef) {
+          var rs = regionState(rdef.id);
+          if (rs.status === 'terganggu') {
+            rs.status = 'berjalan'; rs.offered = true;
+            trackedQuestId = npcId;
+            toast('Misi diambil: Misi Wilayah ' + rdef.name + '.', 3000);
+            refreshRegions(); emitState(); updatePrompt();
+          }
+        }
+        return;
+      }
+      var def = null;
+      QUESTS.forEach(function (d) { if (d.npc === npcId) def = d; });
+      if (!def || sideQuestLocked(npcId)) return;
+      var q = questState(npcId);
+      if (q.status === 'available' || q.status === 'offered') {
+        acceptQuest(def);
+        trackedQuestId = npcId;
+        try { localStorage.setItem('kebun-raka-tracked-quest', npcId); } catch (e) { /* abaikan */ }
+        emitState(); updatePrompt();
+      }
+    },
+    setMinigameRecord: function (region, score) {
+      if (!state.minigameRecords) state.minigameRecords = {};
+      if (score > (state.minigameRecords[region] || 0)) {
+        state.minigameRecords[region] = score;
+      }
+      emitState();
+      onEvent({ type: 'autosave', state: snapshot() });
+    },
+    setTrackedQuest: function (npcId) {
+      trackedQuestId = npcId || 'none';
+      try { localStorage.setItem('kebun-raka-tracked-quest', npcId || ''); } catch (e) { /* abaikan */ }
+      trailTimer = 0;
+      emitState();
+    },
     destroy: function () {
       destroyed = true;
+      keys = {};
+      if (audioCtx) { try { audioCtx.close(); } catch (err) { /* abaikan */ } audioCtx = null; }
       if (originalAssetsHandle) originalAssetsHandle.unmount();
       if (renderer.domElement.parentNode) {
         renderer.domElement.parentNode.removeChild(renderer.domElement);

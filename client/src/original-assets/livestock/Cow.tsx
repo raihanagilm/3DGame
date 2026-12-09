@@ -33,7 +33,7 @@ export const Cow: React.FC<LivestockProps> = ({
       {legs.map(([lx = 0, ly = 0, lz = 0], i) => {
         const dir = i === 0 || i === 3 ? 1 : -1;
         return (
-          <group key={i} position={[lx, ly, lz]} rotation={[legSwing * dir, 0, 0]}>
+          <group key={i} name={`anim-leg-${i}`} position={[lx, ly, lz]} rotation={[legSwing * dir, 0, 0]}>
             <mesh position={[0, -0.21, 0]} castShadow>
               <cylinderGeometry args={[0.078, 0.065, 0.42, 10]} />
               <meshStandardMaterial map={bodyTex} roughness={0.75} />
@@ -78,7 +78,7 @@ export const Cow: React.FC<LivestockProps> = ({
       )}
 
       {/* Ekor bergoyang */}
-      <group position={[0, 0.78, -0.52]} rotation={[0.4, 0, tailWag]}>
+      <group name="anim-tail" position={[0, 0.78, -0.52]} rotation={[0.4, 0, tailWag]}>
         <mesh position={[0, -0.18, -0.04]}>
           <cylinderGeometry args={[0.02, 0.015, 0.36, 6]} />
           <meshStandardMaterial color="#1e293b" />
@@ -96,7 +96,7 @@ export const Cow: React.FC<LivestockProps> = ({
       </mesh>
 
       {/* Kepala, Moncong Pink Berlubang Hidung, Mata Berlapis, Telinga, Tanduk & Cincin */}
-      <group position={[0, 0.8, 0.56]} rotation={[headNod, 0, 0]}>
+      <group name="anim-head" position={[0, 0.8, 0.56]} rotation={[headNod, 0, 0]}>
         <mesh castShadow>
           <boxGeometry args={[0.44, 0.4, 0.42]} />
           <meshStandardMaterial map={bodyTex} roughness={0.75} />

@@ -12,6 +12,8 @@ export interface SwampArenaStageProps {
   lightLevel?: number;
   /** Sembunyikan background bila pemanggil sudah memasangnya sendiri. */
   hideBackground?: boolean;
+  /** Sembunyikan papan berdiri bila arena memakai lintasan jalur sendiri. */
+  hidePlank?: boolean;
 }
 
 // Panggung arena Rawa Lendir: kolam rawa, tepi lumpur, dan papan berdiri
@@ -23,6 +25,7 @@ export const SwampArenaStage: React.FC<SwampArenaStageProps> = ({
   fogIntensity,
   lightLevel,
   hideBackground = false,
+  hidePlank = false,
 }) => {
   const slimeOpacity = 0.25 + pollutionLevel * 0.6;
   return (
@@ -60,6 +63,7 @@ export const SwampArenaStage: React.FC<SwampArenaStageProps> = ({
         );
       })}
       {/* Papan kayu tempat Raka berdiri di tepi selatan */}
+      {!hidePlank && (
       <group position={[0, 0.06, 2.95]}>
         {[-0.55, -0.18, 0.18, 0.55].map((x, i) => (
           <mesh key={i} position={[x, 0, 0]} receiveShadow castShadow>
@@ -68,6 +72,7 @@ export const SwampArenaStage: React.FC<SwampArenaStageProps> = ({
           </mesh>
         ))}
       </group>
+      )}
       {/* Akar bakau di tepi utara */}
       {[-2.2, 2.3].map((x, i) => (
         <group key={i} position={[x, 0, -2.4]}>

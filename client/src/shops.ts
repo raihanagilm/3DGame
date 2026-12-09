@@ -56,7 +56,7 @@ export const SHOP_COMMERCE: Record<string, ShopCommerce> = {
       { id: "pakan-ternak", price: 700 },
       { id: "sabit", price: 15000 },
     ],
-    buyback: { kangkung: 1500, bunga: 1000, pupuk: 400, "telur-bebek": 2000, "batu-inti": 3000, guano: 1500, "bara-abadi": 3500 },
+    buyback: { kangkung: 1500, bunga: 1000, pupuk: 400, "telur-bebek": 2000, "telur-emas": 6000, "susu-premium": 12000, ikan: 1400, "batu-inti": 3000, guano: 1500, "bara-abadi": 3500 },
     services: [],
   },
   herman: {
@@ -78,7 +78,7 @@ export const SHOP_COMMERCE: Record<string, ShopCommerce> = {
       { id: "es-teh", price: 1000 },
       { id: "gorengan", price: 800 },
     ],
-    buyback: { kangkung: 2200, "telur-ayam": 1800, "susu-kambing": 4000, "susu-sapi": 3500 },
+    buyback: { kangkung: 2200, "telur-ayam": 1800, "susu-kambing": 4000, "susu-sapi": 3500, ikan: 1600, "ikan-langka": 4500, "telur-emas": 5400, "susu-premium": 10500 },
     services: [],
   },
   slamet: {
@@ -87,7 +87,7 @@ export const SHOP_COMMERCE: Record<string, ShopCommerce> = {
       { id: "bakso", price: 4000, eatNow: true },
       { id: "es-teh", price: 1000 },
     ],
-    buyback: { kangkung: 2000 },
+    buyback: { kangkung: 2000, ikan: 1900, "ikan-langka": 5000 },
     services: [],
   },
   rina: {

@@ -25,9 +25,9 @@ export const GAMES: GameConfig[] = [
     wilayah: 'Rawa Lendir',
     boss: 'Slime Besar',
     judul: 'Tebas Gelembung & Pantul Inti Gel',
-    senjata: 'Sabit',
-    deskripsiCerita: 'Tebas gelembung lendir dan pantulkan Bola Gel Padat ke wajah Slime Besar. 600 HP.',
-    deskripsiBebas: 'Gelombang gelembung tanpa henti. Pecahkan sebanyak mungkin sebelum 5 Hati habis.',
+    senjata: 'Sekop',
+    deskripsiCerita: 'Ayunkan sekop menyendok gelembung lendir dan pantulkan Bola Gel Padat ke wajah Slime Besar. 600 HP.',
+    deskripsiBebas: 'Tanpa batas waktu. Gelombang gelembung tanpa henti sampai 5 Hati habis; kejar skor tertinggi.',
     bossMaxHp: 600,
     urutan: 1,
     starThresholds: [1200, 3000, 6000],
@@ -39,7 +39,7 @@ export const GAMES: GameConfig[] = [
     judul: 'Gebuk Kepala Golem (Whack-a-Golem)',
     senjata: 'Palu Kakek',
     deskripsiCerita: 'Gebuk kepala Golem dari 6 lubang batu, hindari Bom Magma, pecahkan Helm Obsidian. 850 HP.',
-    deskripsiBebas: 'Lubang demi lubang makin cepat. Raih pukulan tepat beruntun setinggi-tingginya.',
+    deskripsiBebas: 'Tanpa batas waktu. Gebuk Golem dari 6 lubang sampai 5 Hati habis; Power-Up tersimpan.',
     bossMaxHp: 850,
     urutan: 2,
     starThresholds: [1500, 3500, 7000],
@@ -48,10 +48,10 @@ export const GAMES: GameConfig[] = [
     id: 'bat',
     wilayah: 'Gua Seribu Sayap',
     boss: 'Bat Besar',
-    judul: 'Panahan Pemecah Perisai Titik Lemah',
-    senjata: 'Busur & Anak Panah Kebun',
-    deskripsiCerita: 'Pecahkan titik lemah Kubah Perisai Ultrasonik, lalu panah Bat Besar saat terpapar. 750 HP.',
-    deskripsiBebas: 'Siklus perisai tanpa akhir, titik lemah makin banyak dan berputar. Bidik terus!',
+    judul: 'Lari Gua 3 Jalur & Lempar Senjata',
+    senjata: 'Senjata Lempar Lintasan',
+    deskripsiCerita: 'Lari 3 jalur menuju Bat Besar yang diam raksasa di ujung gua; lempar senjata ke arahnya. 750 HP.',
+    deskripsiBebas: 'Tanpa batas waktu dan tanpa garis akhir: lari sampai 5 Hati habis; kumpulkan skor!',
     bossMaxHp: 750,
     urutan: 3,
     starThresholds: [1200, 3000, 6000],
@@ -60,10 +60,10 @@ export const GAMES: GameConfig[] = [
     id: 'cyclops',
     wilayah: 'Gua Mata Satu',
     boss: 'Cyclops Besar',
-    judul: 'Lari Gua 3-Jalur & Lempar Senjata',
-    senjata: 'Senjata Lempar Lintasan',
-    deskripsiCerita: 'Lari 3 jalur, pungut senjata lempar, dan kenai mata Cyclops untuk Critical Hit. 1.000 HP.',
-    deskripsiBebas: 'Lari tanpa garis akhir: jalur makin cepat, laser mata mengintai. Kumpulkan skor!',
+    judul: 'Panahan Pemecah Perisai Cyclops',
+    senjata: 'Busur & Anak Panah Kebun',
+    deskripsiCerita: 'Pecahkan simpul bercahaya di perisai Cyclops Besar, lalu panah matanya saat terbuka. 1.000 HP.',
+    deskripsiBebas: 'Tanpa batas waktu. Siklus simpul mata tanpa akhir sampai 5 Hati habis; kejar skor tertinggi.',
     bossMaxHp: 1000,
     urutan: 4,
     starThresholds: [1500, 3500, 7000],
@@ -75,7 +75,7 @@ export const GAMES: GameConfig[] = [
     judul: 'Pertahanan Hutan & Duel Jurus Air',
     senjata: 'Gembor Pusaka (Jurus Air)',
     deskripsiCerita: 'Cegat bola api di udara, jaga 5 pohon bambu, dan siram Fire Besar. 1.200 HP.',
-    deskripsiBebas: 'Hujan bola api bergelombang. Lindungi hutan bambu selama mungkin demi skor.',
+    deskripsiBebas: 'Tanpa batas waktu. Hujan bola api bergelombang sampai hati habis atau semua pohon hangus.',
     bossMaxHp: 1200,
     urutan: 5,
     starThresholds: [1500, 3500, 7500],
@@ -93,9 +93,13 @@ export interface BattleCore {
   /** Waktu (detik, jam permainan) sampai kapan Raka kebal. */
   invulnUntil: number;
   power: number; // 0..100
+  /** Sisa detik hadiah Kecepatan Bola Hadiah. */
+  speedT: number;
+  /** Sisa detik hadiah Double Poin Bola Hadiah. */
+  doubleT: number;
 }
 
-export const createCore = (): BattleCore => ({ hearts: MAX_HEARTS, invulnUntil: -1, power: 0 });
+export const createCore = (): BattleCore => ({ hearts: MAX_HEARTS, invulnUntil: -1, power: 0, speedT: 0, doubleT: 0 });
 
 /** Kena serangan: -1 Hati bila tidak sedang kebal. Mengembalikan true bila hati berkurang. */
 export function hitRaka(core: BattleCore, now: number): boolean {
@@ -107,8 +111,14 @@ export function hitRaka(core: BattleCore, now: number): boolean {
 
 export const isInvulnerable = (core: BattleCore, now: number): boolean => now < core.invulnUntil;
 
+// Pengisian Power-Up diperlambat ~3,3x atas masukan pemain (jurus siap
+// pada detik ke-5 terlalu cepat): jurus baru siap sesudah +-30-45 detik
+// permainan aktif / belasan pukulan berhasil berkelanjutan.
+export const POWER_GAIN_SCALE = 0.3;
 export function addPower(core: BattleCore, amount: number): void {
-  core.power = Math.max(0, Math.min(100, core.power + amount));
+  // Ramah pemain: Power-Up adalah simpanan. Ia tidak menyusut karena waktu,
+  // menunggu, meleset, atau terkena bahaya; hanya jurus yang memakainya.
+  core.power = Math.max(0, Math.min(100, core.power + Math.max(0, amount) * POWER_GAIN_SCALE));
 }
 
 export const specialReady = (core: BattleCore): boolean => core.power >= 100;
@@ -153,16 +163,18 @@ export const enrageIntensity = (boss: BossState): number => (isEnraged(boss) ? 1
 export interface ScoreState {
   score: number;
   streak: number;
+  /** Diatur tiap langkah dari BattleCore.doubleT (Bola Hadiah). */
+  doubleActive: boolean;
 }
 
-export const createScore = (): ScoreState => ({ score: 0, streak: 0 });
+export const createScore = (): ScoreState => ({ score: 0, streak: 0, doubleActive: false });
 
 /** Pengali kombo x1..x5: naik tiap 4 keberhasilan beruntun. */
 export const comboMultiplier = (streak: number): number => Math.min(5, 1 + Math.floor(Math.max(0, streak) / 4));
 
 /** Catat keberhasilan: skor bertambah sebesar base x pengali saat ini, streak naik. */
 export function scoreSuccess(s: ScoreState, base: number): number {
-  const gained = base * comboMultiplier(s.streak);
+  const gained = base * comboMultiplier(s.streak) * (s.doubleActive ? 2 : 1);
   s.score += gained;
   s.streak += 1;
   return gained;

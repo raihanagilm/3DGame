@@ -10,6 +10,10 @@ export interface CaveStalactiteProps {
   dropProgress?: number;
   /** Patahan di ujung (sesudah jatuh) memperlihatkan inti pucat. */
   cracked?: boolean;
+  /** Ketinggian langit-langit tempat stalaktit menggantung. */
+  ceilY?: number;
+  /** Panjang stalaktit dari langit-langit ke ujung runcing. */
+  length?: number;
 }
 
 // Stalaktit gantung: rintangan tunduk/guling; bisa dijatuhkan oleh hentakan
@@ -19,19 +23,21 @@ export const CaveStalactite: React.FC<CaveStalactiteProps> = ({
   position,
   dropProgress = 0,
   cracked = false,
+  ceilY = 3.45,
+  length = 1.5,
 }) => {
   const pos = position ?? ([laneIndex * 1.1, 0, 0] as [number, number, number]);
-  const len = 1.05;
-  const ceilY = 2.85;
-  const topY = ceilY - dropProgress * (ceilY - len / 2 - 0.1);
+  const len = length;
+  // Pusat kerucut: pangkal menempel langit-langit, ujung runcing ke bawah.
+  const topY = ceilY - len / 2 - dropProgress * (ceilY - len - 0.15);
   return (
     <group position={pos}>
       <group position={[0, topY, 0]} rotation={[dropProgress > 0.9 ? 0.35 : 0, 0, dropProgress > 0.9 ? 0.2 : 0]}>
-        <mesh castShadow>
-          <coneGeometry args={[0.21, len, 8]} />
+        <mesh castShadow rotation={[Math.PI, 0, 0]}>
+          <coneGeometry args={[0.24, len, 8]} />
           <meshStandardMaterial color="#78716c" roughness={0.95} />
         </mesh>
-        <mesh position={[0, len * 0.28, 0]}>
+        <mesh position={[0, len * 0.22, 0]} rotation={[Math.PI, 0, 0]}>
           <coneGeometry args={[0.15, len * 0.55, 8]} />
           <meshStandardMaterial color="#a8a29e" roughness={0.9} />
         </mesh>

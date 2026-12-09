@@ -11,4 +11,4 @@ export const SlimeMonsterBase: React.FC<MonsterProps> = BaseSlime;
 export const GolemMonsterBase: React.FC<MonsterProps> = BaseGolem;
 export const CyclopsMonsterBase: React.FC<MonsterProps> = BaseCyclops;
 export const BatMonsterBase: React.FC<MonsterProps> = BaseBat;
-export const FireMonsterBase: React.FC<MonsterProps> = BaseFire;
+export const FireMonsterBase: React.FC<MonsterProps & { flame01?: number; eye01?: number; armRaise01?: number }> = BaseFire;

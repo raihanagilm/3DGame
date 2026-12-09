@@ -6,11 +6,36 @@ export interface AssetTransform {
   visible: boolean;
 }
 
+export type PersonAnimationMode = "idle" | "walk" | "sit" | "talk" | "work";
+
+export interface PersonAnimationState {
+  mode: PersonAnimationMode;
+  /** Fase langkah dalam radian; maju mengikuti jarak tempuh nyata. */
+  phase: number;
+  /** 0..1 relatif terhadap kecepatan jalan normal NPC. */
+  speedRatio: number;
+  /** -1..1, positif saat berbelok ke kiri. */
+  turnLean: number;
+  /** Benih deterministik agar ritme idle tiap NPC berbeda. */
+  seed: number;
+  /** Kekuatan gestur bicara 0..1. */
+  talkAmount: number;
+  /** Kekuatan gerakan kegiatan pekerja toko 0..1. */
+  workAmount: number;
+  style: "villager" | "kid" | "cane" | "confident" | "worker";
+  workKind: "arrange" | "stir" | "snip" | "fold" | "scan" | "none";
+}
+
+export interface PersonAssetState extends AssetTransform {
+  animation: PersonAnimationState;
+}
+
 export interface PlayerAssetState extends AssetTransform {
   walkPhase: number;
   speedRatio: number;
   actionAnim: number;
   moving: boolean;
+  turnLean: number;
 }
 
 export interface AnimalAssetState extends AssetTransform {
@@ -18,6 +43,10 @@ export interface AnimalAssetState extends AssetTransform {
   kind: "ayam" | "bebek" | "kambing" | "sapi";
   variant: "anak" | "jantan" | "betina";
   phase: number;
+  speedRatio: number;
+  moving: boolean;
+  turnLean: number;
+  seed: number;
 }
 
 export interface MonsterAssetState extends AssetTransform {
@@ -34,7 +63,7 @@ export interface MonsterAssetState extends AssetTransform {
  */
 export const assetBridge = {
   time: 0,
-  people: {} as Record<string, AssetTransform>,
+  people: {} as Record<string, PersonAssetState>,
   player: {
     x: 0,
     y: 0,
@@ -45,11 +74,17 @@ export const assetBridge = {
     speedRatio: 0,
     actionAnim: 0,
     moving: false,
+    turnLean: 0,
   } as PlayerAssetState,
   animals: [] as AnimalAssetState[],
   animalsVersion: 0,
   monsters: [] as MonsterAssetState[],
   activeZones: ["kebun"] as string[],
+  /** Map route aktif; hanya scene map ini yang dipasang/dirender. */
+  activeMap: "kebun",
+  /** ID NPC yang badannya benar-benar terpasang di scene map aktif.
+   *  Label/penanda/gelembung hanya boleh tampil untuk ID di daftar ini. */
+  mountedPeople: [] as string[],
   zonesVersion: 0,
   /** Posisi Raka + NPC dekat: bangunan/pohon yang menutupi mereka
    *  dari kamera selatan dibuat semi-transparan oleh OriginalAssets. */
@@ -79,6 +114,8 @@ export const TAMAN_BENCHES: Array<[number, number, number]> = [
 export const ASSET_FLOWER_BEDS: Array<[number, number, number, number]> = [
   [8.2, 2.6, 3.4, 1.3],
   [8.6, 6.8, 3, 1.2],
+  [20.8, 6.2, 3.4, 1.3],
+  [24, 9.6, 3, 1.2],
   [-8.2, 28.2, 2.6, 1.1],
   [8.4, 25.0, 2.6, 1.1],
   [7.4, 31.0, 2.6, 1.1],

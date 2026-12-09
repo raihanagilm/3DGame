@@ -1,10 +1,10 @@
 import React, { useMemo } from 'react';
 import * as THREE from 'three';
 import {
-  createChibiHeadGeometry,
-  createHairHelmetGeometry,
-  createTaperedStrandGeometry,
-  getHairSheenTexture,
+createChibiHeadGeometry,
+createHairHelmetGeometry,
+createTaperedStrandGeometry,
+getHairSheenTexture,
 } from './rakaHairGeometry';
 
 interface RakaHeadProps {
@@ -114,7 +114,7 @@ export const RakaHead: React.FC<RakaHeadProps> = ({ tiltX, tiltZ, isHappy }) => 
   const goldHairTex = useMemo(() => getHairSheenTexture('#FACC15', '#FEF08A'), []);
 
   return (
-    <group position={[0, 1.24, 0]} rotation={[tiltX, 0, tiltZ]}>
+    <group name="anim-head" position={[0, 1.24, 0]} rotation={[tiltX, 0, tiltZ]}>
       {/* Neck */}
       <mesh position={[0, -0.25, 0]} castShadow>
         <cylinderGeometry args={[0.092, 0.108, 0.14, 20]} />

@@ -24,7 +24,7 @@ export const Duck: React.FC<LivestockProps> = ({
     <group position={position} rotation={[0, rotationY, 0]} scale={scale}>
       {/* Kaki berselaput oranye bergerak (terhubung rapat) */}
       {[-0.09, 0.09].map((lx, i) => (
-        <group key={i} position={[lx, 0.24, 0]} rotation={[i === 0 ? legSwing : -legSwing, 0, 0]}>
+        <group key={i} name={i === 0 ? "anim-leg-left" : "anim-leg-right"} position={[lx, 0.24, 0]} rotation={[i === 0 ? legSwing : -legSwing, 0, 0]}>
           <mesh position={[0, -0.11, 0]} castShadow>
             <cylinderGeometry args={[0.024, 0.022, 0.22, 8]} />
             <meshStandardMaterial color="#f97316" />
@@ -41,7 +41,7 @@ export const Duck: React.FC<LivestockProps> = ({
         <sphereGeometry args={[0.19, 18, 14]} />
         <meshStandardMaterial map={tex} roughness={0.7} />
       </mesh>
-      <mesh position={[0, 0.42, -0.28]} rotation={[-0.7, 0, 0]}>
+      <mesh name="anim-tail" position={[0, 0.42, -0.28]} rotation={[-0.7, 0, 0]}>
         <coneGeometry args={[0.075, 0.16, 6]} />
         <meshStandardMaterial color={isChild ? '#facc15' : '#78350f'} />
       </mesh>
@@ -50,6 +50,7 @@ export const Duck: React.FC<LivestockProps> = ({
       {[-1, 1].map((side) => (
         <group
           key={side}
+          name={side < 0 ? "anim-wing-left" : "anim-wing-right"}
           position={[side * 0.155, 0.37, 0]}
           rotation={[0, 0, side * (0.12 + wingFlap)]}
         >
@@ -71,7 +72,7 @@ export const Duck: React.FC<LivestockProps> = ({
       </mesh>
 
       {/* Leher, Cincin Putih (Jantan), Kepala, Mata Berlapis & Paruh Pipih Detail */}
-      <group position={[0, 0.56 + headBob, 0.15]}>
+      <group name="anim-head" position={[0, 0.56 + headBob, 0.15]}>
         {isMale && (
           <mesh position={[0, -0.12, 0]}>
             <cylinderGeometry args={[0.095, 0.095, 0.04, 12]} />

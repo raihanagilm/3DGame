@@ -5,8 +5,8 @@ import type { GameId, PlayMode } from "./boss/game/engine";
 /* Mini game boss 3D baru (dokumen KONSEP_MINIGAME_DAN_ASET.md), tersambung
    ke game utama: mode cerita untuk pertarungan boss wilayah, mode bebas
    untuk kejar skor. Pemetaan wilayah -> permainan mengikuti pertukaran
-   Cyclops/Bat yang disengaja: Cyclops = Lari Gua 3-Jalur (Gua Mata Satu),
-   Bat = Panahan Pemecah Perisai (Gua Seribu Sayap). */
+   Cyclops/Bat yang disengaja: Bat = Lari Gua 3-Jalur (Gua Seribu Sayap),
+   Cyclops = Panahan Titik Lemah Mata (Gua Mata Satu). */
 export const REGION_GAME: Record<RegionId, GameId> = {
   rawa: "slime",
   tebing: "golem",

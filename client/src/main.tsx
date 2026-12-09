@@ -5,8 +5,15 @@ import { App } from "./App";
 import "./theme.css";
 
 // Demo Vercel: QueryClient standar TanStack menggantikan spaceQueryClient
-// dari @hatch/space-sdk (penyimpanan game kini lokal, lihat api.ts).
+// dari @hatch/space-sdk (penyimpanan lewat API server + fallback
+// localStorage, lihat api.ts).
 const queryClient = new QueryClient();
+
+// Kunci zoom di HP: cegah cubit-zoom gestur iOS selama bermain
+// (viewport + touch-action menangani browser lain).
+for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
+  document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+}
 
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
 if (!rootEl) {

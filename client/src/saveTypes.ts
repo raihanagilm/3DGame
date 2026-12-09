@@ -9,7 +9,7 @@ export type ItemId =
   | "batu-inti" | "kristal-mata" | "guano" | "bara-abadi"
   | "sabit" | "palu" | "makanan-rumahan" | "makanan-mewah"
   | "pupuk-bunga" | "bingkai-foto" | "layangan-koleksi" | "stiker-bunga"
-  | "album-kampung" | "trofi-penjaga" | "peta-emas";
+  | "ikan" | "ikan-langka" | "telur-emas" | "susu-premium";
 export type NpcId =
   | "kakek" | "nadia" | "nenek" | "kevin"
   | "bima" | "sari"
@@ -41,6 +41,15 @@ export interface AnimalState {
   z: number;
 }
 
+export type SkillId = "bertani" | "bertarung" | "berternak" | "memancing" | "komunikasi";
+export interface SkillState { level: number; xp: number }
+export interface SkillSummary extends SkillState {
+  id: SkillId;
+  name: string;
+  xpNext: number;
+  effects: string[];
+}
+
 export type RegionId = "rawa" | "tebing" | "gua-mata" | "gua-sayap" | "kawah";
 export interface RegionState {
   status: "terganggu" | "berjalan" | "pulih";
@@ -59,7 +68,7 @@ export interface RegionState {
 
 export interface QuestSummary {
   npc: string;
-  category: "main" | "side";
+  category: "main" | "side" | "daily";
   name: string;
   title: string;
   status: "available" | "offered" | "active" | "done";
@@ -70,6 +79,13 @@ export interface QuestSummary {
   reward: string;
   chapter?: string;
   stages?: { title: string; chapter: string; status: "done" | "active" | "locked" }[];
+  locked?: boolean;
+  lockReason?: string;
+  tracked?: boolean;
+  giverMap?: string;
+  distanceM?: number;
+  description?: string;
+  rewardCards?: { label: string; amount: string }[];
 }
 
 export interface QuestState {
@@ -106,24 +122,20 @@ export interface GameState {
   animals?: AnimalState[];
   regions?: Partial<Record<RegionId, RegionState>>;
   weapon?: "sabit" | "palu" | null;
-  encyclopedia?: {
-    unlocked: string[];
-    milestones: string[];
-    /** Ensiklopedia bertahap: potongan info terbuka per entri (id -> jumlah). */
-    pieces?: Record<string, number>;
-  };
-  skillsXp?: Record<string, number>;
+  skills?: Partial<Record<SkillId, SkillState>>;
+  minigameRecords?: Record<string, number>;
+  encyclopedia?: { unlocked: Record<string, boolean | number>; milestones: Record<string, boolean> };
   map?: string;
   area: string;
 }
 
 export type GameEvent =
-  | { type: "state"; inventory: InventoryItem[]; friendship: Friendship; quests: QuestSummary[]; money: number }
+  | { type: "state"; inventory: InventoryItem[]; friendship: Friendship; quests: QuestSummary[]; money: number; skills: SkillSummary[]; minigameRecords: Record<string, number>; encyclopedia: Record<string, boolean | number>; recovered?: number }
   | { type: "autosave"; state: GameState }
   | { type: "key"; key: "bag" | "quests" | "escape" }
   | { type: "shop"; npc: string; tab: "buy" | "sell" }
-  | { type: "area"; name: string }
-  | { type: "minigame"; region: RegionId };
+  | { type: "area"; name: string; blurb?: string }
+  | { type: "minigame"; region: RegionId; fightLevel?: number };
 
 export interface ShopResult {
   ok: boolean;
@@ -146,6 +158,8 @@ export interface GameHandle {
   buyAnimal: (kind: AnimalKind, variant: AnimalVariant) => ShopResult;
   completeBossGame: (region: RegionId, won: boolean) => void;
   releaseQuest: (npc: string) => void;
-  encyclopediaVisitShop?: (npc: string) => void;
+  acceptQuestFromPanel: (npc: string) => void;
+  setMinigameRecord: (region: string, score: number) => void;
+  setTrackedQuest: (npc: string) => void;
   destroy: () => void;
 }

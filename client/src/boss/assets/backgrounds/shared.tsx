@@ -12,9 +12,9 @@ export const SkyDome: React.FC<{
   radius?: number;
   opacity?: number;
 }> = ({ color = '#dbeafe', radius = 42, opacity = 1 }) => (
-  <mesh scale={[-1, 1, 1]}>
+  <mesh>
     <sphereGeometry args={[radius, 24, 16]} />
-    <meshBasicMaterial color={color} transparent={opacity < 1} opacity={opacity} fog={false} />
+    <meshBasicMaterial color={color} transparent={opacity < 1} opacity={opacity} fog={false} side={THREE.BackSide} depthWrite={false} />
   </mesh>
 );
 

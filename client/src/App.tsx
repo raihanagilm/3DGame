@@ -1,42 +1,13 @@
-import {
-  Component,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
-import { Raka } from "./original-assets/assets/characters/Raka";
-import { ParkTree } from "./original-assets/assets/nature/ParkTree";
-import { FlowerBed } from "./original-assets/assets/nature/FlowerBed";
-import {
-  RollingHills,
-  getHillHeight,
-} from "./original-assets/assets/landscape/RollingHills";
-import {
-  SkyDome,
-  StylizedCloud,
-} from "./original-assets/assets/landscape/SkyDome";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  api,
-  getStoredSession,
-  UnauthorizedError,
-  type MiniGameScore,
-} from "./api";
+import { api, getStoredSession, UnauthorizedError } from "./api";
 import { initGame } from "./game";
-import { MINIGAMES, starString, starsForScore } from "./minigames";
-import {
-  ENCYCLOPEDIA,
-  ENCYCLOPEDIA_TOTALS,
-  ENC_CATEGORY_LABEL,
-  encPiecesOf,
-  type EncCategory,
-} from "./encyclopedia";
 import { LIVESTOCK_CATALOG, SHOP_COMMERCE, WEAPON_CATALOG } from "./shops";
 import { BossMiniGame } from "./BossMiniGame";
+import { playSfx, unlockSfx } from "./boss/game/sfx";
+import { MainMenu, type MenuItem } from "./MainMenu";
+import { ENCYCLOPEDIA, encPieces, type EncCategory } from "./encyclopedia";
 import type {
 Friendship,
 GameEvent,
@@ -47,17 +18,13 @@ ItemId,
 NpcId,
 QuestSummary,
 RegionId,
+SkillSummary,
 SlotId,
 } from "./saveTypes";
 
-type Panel =
-  | "none"
-  | "bag"
-  | "save"
-  | "quests"
-  | "shop"
-  | "minigame"
-  | "pause";
+type Panel = "none" | "bag" | "save" | "quests" | "shop" | "minigame" | "skills" | "minigames" | "encyclopedia" | "pause" | "howto" | "settings";
+type Screen = "menu" | "world";
+type MenuView = "main" | "story" | "load";
 
 const SLOT_LABELS: Record<SlotId, string> = {
   "1": "Slot 1",
@@ -123,11 +90,12 @@ const ITEM_META: Record<ItemId, { name: string; desc: string }> = {
   "makanan-mewah": { name: "Makanan Mewah", desc: "Jamuan Bu Clara. Pakai dari tas, stamina +80." },
   "pupuk-bunga": { name: "Pupuk Bunga", desc: "Dari Bu Ratna. Pakai pada petak tertanam untuk tumbuh 1 tahap." },
   "bingkai-foto": { name: "Bingkai Foto", desc: "Koleksi hadiah misi Putri." },
-  "album-kampung": { name: "Album Kampung", desc: "Kenang-kenangan: kategori Karakter Ensiklopedia lengkap." },
-  "trofi-penjaga": { name: "Trofi Penjaga", desc: "Kenang-kenangan: kategori Monster Ensiklopedia lengkap." },
-  "peta-emas": { name: "Peta Emas Kampung", desc: "Kenang-kenangan: kategori Bangunan lengkap. Membuka ikon bangunan di minimap." },
   "layangan-koleksi": { name: "Layangan", desc: "Koleksi hadiah misi Bima." },
   "stiker-bunga": { name: "Stiker Bunga", desc: "Koleksi hadiah misi Sari." },
+  ikan: { name: "Ikan", desc: "Hasil memancing di kolam kebun. Jual di Warteg atau Warung Bakso." },
+  "ikan-langka": { name: "Ikan Langka", desc: "Tangkapan langka dari kolam kebun, harganya mahal." },
+  "telur-emas": { name: "Telur Emas", desc: "Produk istimewa ternak (skill Berternak Lv5+), harga 3x telur biasa." },
+  "susu-premium": { name: "Susu Premium", desc: "Produk istimewa ternak (skill Berternak Lv5+), harga 3x susu biasa." },
 };
 
 const USABLE_ITEMS: ItemId[] = [
@@ -227,33 +195,39 @@ function clockNow() {
   const mm = String(d.getMinutes()).padStart(2, "0");
   return `${hh}.${mm}`;
 }
+const CROP_ITEMS = new Set(["kangkung", "bunga"]);
+const ANIMAL_ITEMS = new Set(["telur-ayam", "telur-bebek", "susu-kambing", "susu-sapi", "telur-emas", "susu-premium"]);
+const FISH_ITEMS = new Set(["ikan", "ikan-langka"]);
+function sellPriceFinal(skills: SkillSummary[], itemId: string, base: number) {
+  const lv = (id: string) => skills.find((sk) => sk.id === id)?.level ?? 1;
+  const pct = CROP_ITEMS.has(itemId) ? lv("bertani") * 2
+    : ANIMAL_ITEMS.has(itemId) ? lv("berternak") * 2
+    : FISH_ITEMS.has(itemId) ? lv("memancing") * 2 : 0;
+  return Math.round(base * (1 + pct / 100));
+}
+function buyPriceFinal(skills: SkillSummary[], base: number) {
+  const lv = skills.find((sk) => sk.id === "komunikasi")?.level ?? 1;
+  return Math.max(1, Math.round(base * (1 - Math.min(10, lv - 1) / 100)));
+}
 function hearts(n: number) {
   return "♥".repeat(n) + "♡".repeat(10 - n);
 }
 
-interface GameScreenProps {
-  username: string;
-  startMode: "load" | "fresh";
-  startSlot: SlotId | null;
-  onExitToMenu: () => void;
-  onLogout: () => void;
-}
-
-function GameScreen({
+function GameApp({
   username,
-  startMode,
-  startSlot,
-  onExitToMenu,
   onLogout,
-}: GameScreenProps) {
+}: {
+  username: string;
+  onLogout: () => void;
+}) {
   const queryClient = useQueryClient();
   const gameRef = useRef<GameHandle | null>(null);
   const [panel, setPanel] = useState<Panel>("none");
-  // Menu utama sudah mengurus Lanjutkan/Muat, jadi banner lanjutkan di
-  // dalam game tidak dipakai lagi.
-  const [continueDismissed, setContinueDismissed] = useState(true);
-  const [freeGamesOpen, setFreeGamesOpen] = useState(false);
-  const [encOpen, setEncOpen] = useState(false);
+  const [screen, setScreen] = useState<Screen>("menu");
+  const [menuView, setMenuView] = useState<MenuView>("main");
+  const [confirmNew, setConfirmNew] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const pendingEntryRef = useRef<{ kind: "new" } | { kind: "load"; slot: SlotId } | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([
     { id: "bibit-kangkung", qty: 10 },
   ]);
@@ -264,6 +238,15 @@ function GameScreen({
     kevin: 0,
   });
   const [quests, setQuests] = useState<QuestSummary[]>([]);
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [questTab, setQuestTab] = useState<"main" | "side" | "daily">("side");
+  const [selectedQuest, setSelectedQuest] = useState<string | null>(null);
+  const [minigameRecords, setMinigameRecords] = useState<Record<string, number>>({});
+  const [freeGame, setFreeGame] = useState<RegionId | null>(null);
+  const [encUnlocked, setEncUnlocked] = useState<Record<string, boolean | number>>({});
+  const [recoveredRegions, setRecoveredRegions] = useState(0);
+  const [encTab, setEncTab] = useState<EncCategory>("karakter");
+  const [freeResult, setFreeResult] = useState<{ region: RegionId; score: number; stars: number; isRecord: boolean } | null>(null);
   const [money, setMoney] = useState(25000);
   const [shop, setShop] = useState<{ npc: string; tab: "buy" | "sell" | "livestock" | "weapons" } | null>(null);
   const [bossRegion, setBossRegion] = useState<RegionId | null>(null);
@@ -273,6 +256,11 @@ function GameScreen({
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [busySlot, setBusySlot] = useState<string | null>(null);
   const [areaBanner, setAreaBanner] = useState<string | null>(null);
+  const [currentArea, setCurrentArea] = useState<{ name: string; blurb: string }>({
+    name: "Kebun Kakek Tono",
+    blurb:
+      "Hidupkan lagi kebun ini. Cangkul petak, tanam kangkung dari tas, siram tiap hari, panen, lalu jual di kotak dekat gudang. Pohon rambutan raksasa di tengah menunggu kebunnya subur lagi. Lewat gerbang selatan ada Kampung Tengah dan Jalan Kampung.",
+  });
   const [infoCollapsed, setInfoCollapsed] = useState<boolean>(() => {
     try {
       const stored = localStorage.getItem("kebun-raka-info-collapsed");
@@ -297,12 +285,10 @@ function GameScreen({
   const latestSave = [...saves].sort((a, b) =>
     b.updated_at.localeCompare(a.updated_at),
   )[0];
-  const showContinue = !continueDismissed && !!latestSave && panel === "none";
 
   const saveMutation = useMutation({
     mutationFn: (args: { slot: SlotId; state: GameState }) => api.saveGame(args),
     onSuccess: (_data, args) => {
-      setContinueDismissed(true);
       setSaveStatus(`Tersimpan ✓ jam ${clockNow()} (${SLOT_LABELS[args.slot]})`);
       void queryClient.invalidateQueries({ queryKey: ["saves"] });
     },
@@ -323,22 +309,51 @@ function GameScreen({
 
   const panelRef = useRef(panel);
   panelRef.current = panel;
-  const continueRef = useRef(showContinue);
-  continueRef.current = showContinue;
+  const freeGameRef = useRef(freeGame);
+  freeGameRef.current = freeGame;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Saat mini game berjalan, Escape milik menu jeda permainan.
+      if (freeGameRef.current || panelRef.current === "minigame") return;
+      if (panelRef.current !== "none") setPanel("none");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const profileQuery = useQuery({
+    queryKey: ["profile-save", latestSave?.slot, latestSave?.updated_at],
+    queryFn: () => api.getSave({ slot: latestSave!.slot }),
+    enabled: screen === "menu" && !!latestSave,
+  });
+  useEffect(() => {
+    const state = profileQuery.data?.save?.state;
+    if (screen !== "menu" || !state) return;
+    if (state.minigameRecords) setMinigameRecords(state.minigameRecords);
+    if (state.encyclopedia) setEncUnlocked(state.encyclopedia.unlocked);
+    if (state.regions) {
+      setRecoveredRegions(
+        Object.values(state.regions).filter((r) => r?.status === "pulih").length,
+      );
+    }
+  }, [screen, profileQuery.data]);
+
   const saveMutateRef = useRef(saveMutation.mutate);
   saveMutateRef.current = saveMutation.mutate;
 
   useEffect(() => {
-    if (gameRef.current) return;
+    if (screen !== "world" || gameRef.current) return;
     const handleEvent = (event: GameEvent) => {
       if (event.type === "state") {
         setInventory(event.inventory);
         setFriendship(event.friendship);
         setQuests(event.quests);
         setMoney(event.money);
+        if (event.skills) setSkills(event.skills);
+        if (event.minigameRecords) setMinigameRecords(event.minigameRecords);
+        if (event.encyclopedia) setEncUnlocked(event.encyclopedia);
+        if (typeof event.recovered === "number") setRecoveredRegions(event.recovered);
       } else if (event.type === "shop") {
-        /* Ensiklopedia: membuka panel toko membuka entri bangunannya. */
-        gameRef.current?.encyclopediaVisitShop?.(event.npc);
         setShop({ npc: event.npc, tab: event.tab });
         setShopMsg(null);
         setPanel("shop");
@@ -346,13 +361,16 @@ function GameScreen({
         setBossRegion(event.region);
         setPanel("minigame");
       } else if (event.type === "area") {
+        setCurrentArea({
+          name: event.name,
+          blurb: event.blurb ?? "",
+        });
         setAreaBanner(event.name);
         if (areaTimer.current) window.clearTimeout(areaTimer.current);
         areaTimer.current = window.setTimeout(() => setAreaBanner(null), 2800);
       } else if (event.type === "autosave") {
         saveMutateRef.current({ slot: "autosave", state: event.state });
       } else if (event.type === "key") {
-        if (continueRef.current && event.key !== "escape") return;
         if (event.key === "bag") {
           setPanel((p) => (p === "bag" ? "none" : p === "none" ? "bag" : p));
         } else if (event.key === "quests") {
@@ -361,19 +379,39 @@ function GameScreen({
           if (panelRef.current !== "none") {
             setPanel("none");
             setConfirmKey(null);
-          } else if (continueRef.current) {
-            setContinueDismissed(true);
           } else {
             setPanel("pause");
           }
         }
       }
     };
-    gameRef.current = initGame({ onEvent: handleEvent }) as GameHandle;
-  }, []);
+    const game = initGame({ onEvent: handleEvent }) as GameHandle;
+    gameRef.current = game;
+    const pending = pendingEntryRef.current;
+    pendingEntryRef.current = null;
+    if (pending?.kind === "new") {
+      game.newGame();
+    } else if (pending?.kind === "load") {
+      const slot = pending.slot;
+      void (async () => {
+        try {
+          const result = await api.getSave({ slot });
+          if (result.save && gameRef.current === game) {
+            game.restore(result.save.state as GameState);
+            setSaveStatus(`Dimuat dari ${SLOT_LABELS[slot]} ✓`);
+            game.toast(
+              `Progress dimuat dari ${SLOT_LABELS[slot]}. Hari ke-${result.save.state.day}, ${result.save.state.season}.`,
+              3800,
+            );
+          }
+        } catch {
+          setSaveStatus("Gagal memuat simpanan. Coba lagi dari menu Simpan.");
+        }
+      })();
+    }
+  }, [screen]);
 
-  const paused =
-    panel !== "none" || showContinue || savesQuery.isPending || freeGamesOpen || encOpen;
+  const paused = screen === "world" && panel !== "none";
   useEffect(() => {
     gameRef.current?.setPaused(paused);
     if (!paused) gameRef.current?.grabFocus();
@@ -416,7 +454,6 @@ function GameScreen({
       } else {
         setSaveStatus(`Slot ${SLOT_LABELS[slot]} kosong.`);
       }
-      setContinueDismissed(true);
       closePanel();
     } catch {
       setSaveStatus("Gagal memuat simpanan. Coba lagi.");
@@ -438,45 +475,109 @@ function GameScreen({
     }
   };
 
-  // Lepas scene 3D sepenuhnya saat keluar dari layar game (ke menu utama /
-  // keluar akun): dunia simulasi hanya dipasang sesudah pemain memilih
-  // dari menu utama.
-  useEffect(() => {
-    return () => {
-      gameRef.current?.destroy();
-      gameRef.current = null;
-    };
-  }, []);
-
-  // Terapkan pilihan dari menu utama sekali saat layar game dipasang:
-  // muat slot terpilih, atau mulai permainan baru di slot terpilih.
-  const startedRef = useRef(false);
-  useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-    const game = gameRef.current;
-    if (!game || !startSlot) return;
-    if (startMode === "load") {
-      void doLoad(startSlot);
-    } else {
-      game.newGame();
-      saveMutateRef.current({ slot: startSlot, state: game.snapshot() });
-      game.toast(`Permainan baru dimulai di ${SLOT_LABELS[startSlot]}.`);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const exitToMenu = () => {
-    const game = gameRef.current;
-    if (game) {
-      // Simpan autosave terakhir sebelum kembali ke menu utama.
-      saveMutateRef.current({ slot: "autosave", state: game.snapshot() });
-    }
-    onExitToMenu();
-  };
-
   const useFertilizer = () => {
     if (gameRef.current?.useFertilizer()) closePanel();
+  };
+
+  const enterWorld = (entry: { kind: "new" } | { kind: "load"; slot: SlotId }) => {
+    pendingEntryRef.current = entry;
+    setConfirmNew(false);
+    setPanel("none");
+    setSaveStatus(null);
+    setScreen("world");
+  };
+
+  const exitToMainMenu = async () => {
+    const game = gameRef.current;
+    if (!game || exiting) return;
+    setExiting(true);
+    try {
+      await saveMutation.mutateAsync({ slot: "autosave", state: game.snapshot() });
+    } catch {
+      setExiting(false);
+      return; // onError sudah menampilkan status; tetap di dunia supaya progress tidak hilang
+    }
+    game.destroy();
+    gameRef.current = null;
+    setPanel("none");
+    setConfirmKey(null);
+    setFreeGame(null);
+    setBossRegion(null);
+    setMenuView("main");
+    setScreen("menu");
+    setExiting(false);
+  };
+
+  const encOpened = ENCYCLOPEDIA.filter((e) => encPieces(encUnlocked, e) >= e.lines.length).length;
+  const menuHeading = menuView === "story" ? "Mode Cerita" : menuView === "load" ? "Muat Permainan" : "Pilih Mode";
+  const menuItems: MenuItem[] =
+    menuView === "main"
+      ? [
+          { id: "story", label: "Mode Cerita", desc: "Masuk ke dunia simulasi Kebun Kakek Tono: berkebun, berteman dengan warga, dan pulihkan lima wilayah monster." },
+          { id: "minigames", label: "Mini Games Bebas", desc: "Lima permainan bebas tanpa batas waktu, kejar skor setinggi-tingginya tanpa mengubah progres cerita." },
+          { id: "encyclopedia", label: "Ensiklopedia", badge: `${encOpened}/${ENCYCLOPEDIA.length}`, desc: "Kumpulan catatan karakter, monster, dan bangunan yang sudah kamu kenali." },
+          { id: "howto", label: "Cara Bermain", desc: "Lihat kontrol dan penjelasan singkat cara bermain Kebun Raka." },
+          { id: "settings", label: "Pengaturan", desc: "Atur tampilan awal panel info dan minimap di dunia simulasi." },
+          { id: "logout", label: "Keluar Akun", desc: `Keluar dari akun ${username}. Semua progress, simpanan, dan rekor tetap tersimpan aman di akun ini.` },
+        ]
+      : menuView === "story"
+        ? [
+            ...(latestSave
+              ? [{
+                  id: "continue",
+                  label: "Lanjutkan",
+                  badge: `Hari ke-${latestSave.day}`,
+                  desc: `Lanjutkan simpanan terakhir di ${SLOT_LABELS[latestSave.slot]}: Hari ke-${latestSave.day}, uang ${formatRp(latestSave.money)}, disimpan ${formatSavedAt(latestSave.updated_at)}.`,
+                }]
+              : []),
+            {
+              id: "new",
+              label: confirmNew ? "Yakin? Mulai Baru" : "Permainan Baru",
+              desc: confirmNew
+                ? "Permainan baru dimulai dari Hari ke-1. Autosave akan tertimpa saat Raka tidur atau kembali ke menu utama. Pilih lagi untuk mulai."
+                : "Mulai cerita dari awal sebagai Raka yang baru tiba di kebun Kakek Tono.",
+            },
+            { id: "load", label: "Muat Permainan", desc: "Pilih salah satu slot simpanan di database untuk dimuat." },
+            { id: "back", label: "Kembali", desc: "Kembali ke pilihan mode." },
+          ]
+        : [
+            ...SLOT_ORDER.map((slot) => {
+              const preview = saves.find((sv) => sv.slot === slot);
+              return {
+                id: `load-${slot}`,
+                label: SLOT_LABELS[slot],
+                badge: preview ? `Hari ke-${preview.day}` : "Kosong",
+                desc: preview
+                  ? `${SLOT_LABELS[slot]}: Hari ke-${preview.day}, uang ${formatRp(preview.money)}, disimpan ${formatSavedAt(preview.updated_at)}.`
+                  : `${SLOT_LABELS[slot]} masih kosong.`,
+                disabled: !preview,
+              };
+            }),
+            { id: "back", label: "Kembali", desc: "Kembali ke Mode Cerita." },
+          ];
+
+  const handleMenuSelect = (id: string) => {
+    setSaveStatus(null);
+    if (id === "story") { setConfirmNew(false); setMenuView("story"); }
+    else if (id === "logout") { onLogout(); }
+    else if (id === "minigames") { unlockSfx(); playSfx("menu"); setFreeResult(null); setPanel("minigames"); }
+    else if (id === "encyclopedia") setPanel("encyclopedia");
+    else if (id === "howto") setPanel("howto");
+    else if (id === "settings") setPanel("settings");
+    else if (id === "continue" && latestSave) enterWorld({ kind: "load", slot: latestSave.slot });
+    else if (id === "new") {
+      if (confirmNew || saves.length === 0) enterWorld({ kind: "new" });
+      else setConfirmNew(true);
+    }
+    else if (id === "load") setMenuView("load");
+    else if (id.startsWith("load-")) enterWorld({ kind: "load", slot: id.slice(5) as SlotId });
+    else if (id === "back") handleMenuBack();
+  };
+  const handleMenuBack = () => {
+    if (panelRef.current !== "none") { setPanel("none"); return; }
+    setConfirmNew(false);
+    if (menuView === "load") setMenuView("story");
+    else if (menuView === "story") setMenuView("main");
   };
 
   const shopData = shop ? SHOP_COMMERCE[shop.npc] : undefined;
@@ -487,6 +588,19 @@ function GameScreen({
 
   return (
     <div className="game-root">
+      {screen === "menu" && panel === "none" && (
+        <MainMenu
+          key={menuView}
+          heading={menuHeading}
+          items={menuItems}
+          status={savesQuery.isPending ? "Memuat data simpan…" : saveStatus}
+          onSelect={handleMenuSelect}
+          onBack={handleMenuBack}
+          suspended={panel !== "none"}
+        />
+      )}
+      {screen === "world" && (
+        <>
       <div id="scene" aria-label="Kebun Kakek Tono" />
       <div id="error" role="alert" />
 
@@ -527,45 +641,49 @@ function GameScreen({
       </header>
 
       <section id="objective" className={`plate${infoCollapsed ? " collapsed" : ""}`}>
-        <div className="objective-head">
-          <h1 id="objective-title">Kebun Kakek Tono</h1>
-          {infoCollapsed && (() => {
-            const main = quests.find((q) => q.category === "main" && q.status === "active");
-            return main ? (
-              <span className="objective-summary">
-                ★ Tahap {main.stage + 1}/{main.totalStages}
-              </span>
-            ) : null;
-          })()}
+        <div
+          className="objective-head"
+          onClick={infoCollapsed ? toggleInfo : undefined}
+          role={infoCollapsed ? "button" : undefined}
+          aria-label={infoCollapsed ? "Buka panel info" : undefined}
+        >
+          <h1 id="objective-title">{currentArea.name}</h1>
+          {infoCollapsed && (
+            <span className="objective-summary">
+              • Tujuan:{" "}
+              {quests.find((q) => q.category === "main" && q.status === "active")
+                ?.objective ?? "panen kangkung pertamamu"}
+            </span>
+          )}
           <button
             id="info-toggle"
-            aria-label={infoCollapsed ? "Tampilkan info" : "Sembunyikan info"}
+            aria-label={infoCollapsed ? "Buka panel info" : "Minimize panel info"}
             aria-expanded={!infoCollapsed}
-            onClick={(e) => { e.currentTarget.blur(); toggleInfo(); }}
+            onClick={(e) => { e.stopPropagation(); e.currentTarget.blur(); toggleInfo(); }}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <path d="M2 12 q4 -6 10 -6 q6 0 10 6 q-4 6 -10 6 q-6 0 -10 -6" />
-              <circle cx="12" cy="12" r="3" />
-              {infoCollapsed && <path d="M4 4 L20 20" />}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
+              <path d="M5 12 H19" />
+              {infoCollapsed && <path d="M12 5 V19" />}
             </svg>
           </button>
         </div>
-        <p>
-          Hidupkan lagi kebun ini. Cangkul petak, tanam kangkung dari tas,
-          siram tiap hari, panen, lalu jual di kotak dekat gudang. Pohon
-          rambutan raksasa di tengah menunggu kebunnya subur lagi. Lewat
-          gerbang selatan ada Kampung Tengah dan Jalan Kampung.
-        </p>
-        <div className="progress" id="objective-progress">
-          Tujuan: panen kangkung pertamamu.
-        </div>
-        {quests.find((q) => q.category === "main" && q.status === "active") && (
-          <div className="main-quest-hud">
-            ★ Misi Utama:{" "}
-            {quests.find((q) => q.category === "main" && q.status === "active")?.title}
-            {" — "}
-            {quests.find((q) => q.category === "main" && q.status === "active")?.objective}
-          </div>
+        {!infoCollapsed && (
+          <>
+            <p>{currentArea.blurb}</p>
+            <div className="progress" id="objective-progress">
+              Tujuan:{" "}
+              {quests.find((q) => q.category === "main" && q.status === "active")
+                ?.objective ?? "panen kangkung pertamamu."}
+            </div>
+            {quests.find((q) => q.category === "main" && q.status === "active") && (
+              <div className="main-quest-hud">
+                ★ Misi Utama:{" "}
+                {quests.find((q) => q.category === "main" && q.status === "active")?.title}
+                {" — "}
+                {quests.find((q) => q.category === "main" && q.status === "active")?.objective}
+              </div>
+            )}
+          </>
         )}
       </section>
 
@@ -585,6 +703,19 @@ function GameScreen({
           aria-label="Bantuan kontrol"
         >
           ?
+        </button>
+        <button
+          className="plate side-btn"
+          aria-label="Buka menu jeda"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            setPanel("pause");
+          }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 7 h16 M4 12 h16 M4 17 h16" />
+          </svg>
+          <span>Menu</span>
         </button>
         <button
           className="plate side-btn"
@@ -630,6 +761,49 @@ function GameScreen({
         </button>
         <button
           className="plate side-btn"
+          aria-label="Buka panel skill Raka"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            setPanel("skills");
+          }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M12 3 l2.5 5.5 L20 9.5 l-4 4 1 5.5 -5 -2.8 -5 2.8 1 -5.5 -4 -4 5.5 -1 Z" />
+          </svg>
+          <span>Skill</span>
+        </button>
+        <button
+          className="plate side-btn"
+          aria-label="Buka menu Mini Games"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            unlockSfx();
+            playSfx("menu");
+            setFreeResult(null);
+            setPanel("minigames");
+          }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 9 h12 a4 4 0 0 1 4 4 v1 a3 3 0 0 1 -5.4 1.8 L15 14 H9 l-1.6 1.8 A3 3 0 0 1 2 14 v-1 a4 4 0 0 1 4 -4 Z" />
+            <path d="M7 12 v3 M5.5 13.5 h3" />
+          </svg>
+          <span>Mini Games</span>
+        </button>
+        <button
+          className="plate side-btn"
+          aria-label="Buka Ensiklopedia"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            setPanel("encyclopedia");
+          }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 4 h7 v16 H4 Z M13 4 h7 v16 h-7 Z" />
+          </svg>
+          <span>Ensiklopedia</span>
+        </button>
+        <button
+          className="plate side-btn"
           aria-label="Buka menu simpan dan muat progress"
           onClick={(e) => {
             e.currentTarget.blur();
@@ -648,26 +822,6 @@ function GameScreen({
             <path d="M8 4 v5 h7 V4 M8 20 v-6 h8 v6" />
           </svg>
           <span>Simpan</span>
-        </button>
-        <button
-          className="plate side-btn"
-          aria-label="Buka menu jeda"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            setPanel("pause");
-          }}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M4 7 h16 M4 12 h16 M4 17 h16" />
-          </svg>
-          <span>Menu</span>
         </button>
       </div>
 
@@ -741,7 +895,7 @@ function GameScreen({
           dimuat, pindah map lewat gerbang/pintu bertanda nama tujuan
           dengan teleport dan layar memudar. Minimap di pojok kanan atas
           bisa diketuk untuk membesar; panel info di kiri atas bisa
-          disembunyikan dengan tombol mata. Toolbar alat
+          dilipat dengan tombol minus di pojoknya. Toolbar alat
           hanya muncul saat petak tanaman menjadi target, alat yang disarankan
           diberi garis hijau. Beli ayam, bebek, kambing, dan sapi di tab Hewan
           Toko Kelontong; hewan tinggal di kandang selatan gudang, bisa dielus,
@@ -855,26 +1009,26 @@ function GameScreen({
       <div id="dialog" role="dialog" aria-label="Dialog warga">
         <div className="dialog-choices">
           <button id="talk-btn" className="buy-btn" style={{ display: "none" }}>
-            Bicara
+            Ngobrol lagi yuk.
           </button>
           <button id="quest-btn" className="buy-btn" style={{ display: "none" }}>
-            Misi
+            Ada yang bisa kubantu?
           </button>
           <button id="quest-accept-btn" className="buy-btn" style={{ display: "none" }}>
-            Ambil Misi
+            Siap, aku bantu.
           </button>
-          <button id="gift-btn" style={{ display: "none" }}>
-            Beri Kangkung
+          <button id="gift-btn" className="buy-btn" style={{ display: "none" }}>
+            Ini kubawakan untukmu.
           </button>
           <button id="buy-btn-1" className="buy-btn" style={{ display: "none" }}>
-            Beli
+            Boleh lihat dagangannya?
           </button>
           <button id="buy-btn-2" className="buy-btn" style={{ display: "none" }}>
-            Jual
+            Aku mau jual hasil kebunku.
           </button>
-          <span id="topic-btns" className="topic-btns" />
-          <button id="dialog-close" className="btn small" aria-label="Nanti saja, tutup dialog">
-            Nanti saja
+          <div id="topic-btns" className="topic-btns" />
+          <button id="dialog-close" className="btn small" aria-label="Sampai nanti, tutup dialog" style={{ display: "none" }}>
+            Sampai nanti ya.
           </button>
         </div>
         <div className="dialog-box plate">
@@ -898,57 +1052,7 @@ function GameScreen({
         </div>
         <div className="small" id="fade-text" />
       </div>
-
-      {showContinue && latestSave && (
-        <div className="overlay">
-          <div className="panel plate" role="dialog" aria-label="Lanjutkan permainan">
-            <div className="panel-head">
-              <h2>Kebun Kakek Tono</h2>
-              <button
-                className="btn small"
-                aria-label="Tutup pilihan lanjutkan"
-                onClick={() => setContinueDismissed(true)}
-              >
-                ✕ Tutup
-              </button>
-            </div>
-            <p className="panel-sub">
-              Ada progress tersimpan di {SLOT_LABELS[latestSave.slot]}: Hari
-              ke-{latestSave.day}, uang {formatRp(latestSave.money)}, disimpan{" "}
-              {formatSavedAt(latestSave.updated_at)}.
-            </p>
-            <div className="panel-actions">
-              <button
-                className="btn primary"
-                disabled={busySlot !== null}
-                onClick={() => void doLoad(latestSave.slot)}
-              >
-                Lanjutkan
-              </button>
-              <button
-                className="btn"
-                onClick={() => {
-                  gameRef.current?.newGame();
-                  setContinueDismissed(true);
-                }}
-              >
-                Permainan Baru
-              </button>
-              <button
-                className="btn"
-                onClick={() => {
-                  setContinueDismissed(true);
-                  setPanel("save");
-                }}
-              >
-                Pilih Slot Simpan
-              </button>
-              <button className="btn" onClick={() => setContinueDismissed(true)}>
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
+        </>
       )}
 
       {panel === "bag" && (
@@ -1093,7 +1197,7 @@ function GameScreen({
                   <div key={w.id} className="quest-row">
                     <div className="quest-head">
                       <strong>{w.name}</strong>
-                      <span className="quest-from">{formatRp(w.price)}</span>
+                      <span className="quest-from">{formatRp(buyPriceFinal(skills, w.price))}</span>
                     </div>
                     <p>{w.desc}</p>
                     <div className="shop-actions">
@@ -1105,7 +1209,7 @@ function GameScreen({
                           if (r) setShopMsg(r.message);
                         }}
                       >
-                        Beli {formatRp(w.price)}
+                        Beli {formatRp(buyPriceFinal(skills, w.price))}
                       </button>
                     </div>
                   </div>
@@ -1140,7 +1244,7 @@ function GameScreen({
                   <div key={stock.id} className="quest-row">
                     <div className="quest-head">
                       <strong>{ITEM_META[stock.id].name}</strong>
-                      <span className="quest-from">{formatRp(stock.price)}</span>
+                      <span className="quest-from">{formatRp(buyPriceFinal(skills, stock.price))}</span>
                     </div>
                     <p>{ITEM_META[stock.id].desc}</p>
                     <div className="shop-actions">
@@ -1152,7 +1256,7 @@ function GameScreen({
                           if (r) setShopMsg(r.message);
                         }}
                       >
-                        Beli {formatRp(stock.price)}
+                        Beli {formatRp(buyPriceFinal(skills, stock.price))}
                       </button>
                       {stock.eatNow && (
                         <button
@@ -1174,7 +1278,7 @@ function GameScreen({
                   <div key={svc.id} className="quest-row">
                     <div className="quest-head">
                       <strong>{svc.name}</strong>
-                      <span className="quest-from">{formatRp(svc.price)}</span>
+                      <span className="quest-from">{formatRp(buyPriceFinal(skills, svc.price))}</span>
                     </div>
                     <p>{svc.desc}</p>
                     <div className="shop-actions">
@@ -1186,7 +1290,7 @@ function GameScreen({
                           if (r) setShopMsg(r.message);
                         }}
                       >
-                        {svc.name} {formatRp(svc.price)}
+                        {svc.name} {formatRp(buyPriceFinal(skills, svc.price))}
                       </button>
                     </div>
                   </div>
@@ -1195,11 +1299,14 @@ function GameScreen({
                 Object.entries(shopData.buyback).map(([id, price]) => {
                   const itemId = id as ItemId;
                   const qty = inventory.find((it) => it.id === itemId)?.qty ?? 0;
-                  const shownPrice =
+                  const shownPrice = sellPriceFinal(
+                    skills,
+                    itemId,
                     shop.npc === "jaya" && itemId === "kangkung" &&
-                    quests.find((q) => q.npc === "jaya")?.status === "done"
+                      quests.find((q) => q.npc === "jaya")?.status === "done"
                       ? 1800
-                      : price;
+                      : (price ?? 0),
+                  );
                   return (
                     <div key={id} className="quest-row">
                       <div className="quest-head">
@@ -1247,15 +1354,98 @@ function GameScreen({
         </div>
       )}
 
+      {panel === "minigames" && !freeGame && createPortal((
+        <div className="overlay modal-top" role="dialog" aria-label="Menu Mini Games">
+          <div className="plate panel">
+            <div className="panel-head">
+              <h2>Mini Games</h2>
+              <button className="btn small" aria-label="Kembali ke permainan" onClick={closePanel}>
+                ✕ Kembali
+              </button>
+            </div>
+            <p className="panel-sub">
+              Mode bebas kejar skor setinggi-tingginya: gelombang tanpa
+              akhir, kombo sampai x5, rekor tersimpan terpisah. Tidak
+              mengubah misi, wilayah, stamina, atau hadiah apa pun.
+            </p>
+            {freeResult && (
+              <p className="panel-sub" role="status">
+                Skor terakhir: {freeResult.score} · {"★".repeat(freeResult.stars)}
+                {"☆".repeat(3 - freeResult.stars)}
+                {freeResult.isRecord ? " · Rekor baru!" : ""}
+              </p>
+            )}
+            <div className="quest-list mini-list">
+              {([
+                { id: "rawa" as RegionId, name: "Tebas Gelembung & Pantul Inti Gel — Slime (Rawa Lendir)" },
+                { id: "tebing" as RegionId, name: "Gebuk Kepala Golem — Whack-a-Golem (Tebing Batu Karang)" },
+                { id: "gua-sayap" as RegionId, name: "Lari Gua 3 Jalur & Lempar Senjata — Bat (Gua Seribu Sayap)" },
+                { id: "gua-mata" as RegionId, name: "Panahan Pemecah Perisai — Cyclops (Gua Mata Satu)" },
+                { id: "kawah" as RegionId, name: "Pertahanan Hutan & Duel Jurus Air — Fire (Kawah Tanah Merah)" },
+              ]).map((g) => (
+                <div key={g.id} className="quest-row">
+                  <div className="quest-head">
+                    <strong>{g.name}</strong>
+                    <span className="quest-from">Rekor: {minigameRecords[g.id] ?? 0}</span>
+                  </div>
+                  <div className="shop-actions">
+                    <button
+                      className="btn small primary"
+                      aria-label={`Main bebas ${g.name}`}
+                      onClick={() => { unlockSfx(); playSfx("menu"); setFreeResult(null); setFreeGame(g.id); }}
+                    >
+                      Main
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ), document.body)}
+      {panel === "minigames" && freeGame && (
+        <BossMiniGame
+          region={freeGame}
+          mode="bebas"
+          previousBest={minigameRecords[freeGame] ?? 0}
+          recoveredCount={recoveredRegions}
+          onExit={() => setFreeGame(null)}
+          onFinish={(_won, score) => {
+            const thresholds: Record<string, [number, number, number]> = {
+              rawa: [1200, 3000, 6000], tebing: [1500, 3500, 7000],
+              "gua-sayap": [1200, 3000, 6000], "gua-mata": [1500, 3500, 7000],
+              kawah: [1500, 3500, 7500],
+            };
+            const t = thresholds[freeGame] ?? [10, 20, 30];
+            const stars = score >= t[2] ? 3 : score >= t[1] ? 2 : score >= t[0] ? 1 : 0;
+            const isRecord = score > (minigameRecords[freeGame] ?? 0);
+            if (gameRef.current) {
+              gameRef.current.setMinigameRecord(freeGame, score);
+            } else if (isRecord) {
+              setMinigameRecords((r) => ({ ...r, [freeGame]: score }));
+              const profileState = profileQuery.data?.save?.state;
+              if (profileState && latestSave) {
+                void api.saveGame({
+                  slot: latestSave.slot,
+                  state: {
+                    ...(profileState as GameState),
+                    minigameRecords: { ...(profileState.minigameRecords ?? {}), [freeGame]: score },
+                  },
+                }).then(() => queryClient.invalidateQueries({ queryKey: ["saves"] }))
+                  .catch(() => setSaveStatus("Rekor gagal disimpan ke database."));
+              }
+            }
+            setFreeResult({ region: freeGame, score, stars, isRecord });
+            setFreeGame(null);
+          }}
+        />
+      )}
+
       {panel === "minigame" && bossRegion && (
         <BossMiniGame
           region={bossRegion}
           mode="cerita"
-          recoveredCount={
-            Object.values(gameRef.current?.snapshot().regions ?? {}).filter(
-              (r) => r?.status === "pulih",
-            ).length
-          }
+          recoveredCount={recoveredRegions}
           onExit={() => {
             setBossRegion(null);
             setPanel("none");
@@ -1268,9 +1458,118 @@ function GameScreen({
         />
       )}
 
+      {panel === "encyclopedia" && (
+        <div className="overlay" role="dialog" aria-label="Ensiklopedia">
+          <div className="plate panel quest-panel">
+            <div className="panel-head">
+              <h2>Ensiklopedia</h2>
+              <span className="slot-count">
+                {encOpened}/{ENCYCLOPEDIA.length} lengkap ·{" "}
+                {Math.round((encOpened / ENCYCLOPEDIA.length) * 100)}%
+              </span>
+              <button className="btn small" aria-label="Tutup Ensiklopedia" onClick={closePanel}>
+                ✕ Tutup
+              </button>
+            </div>
+            <div className="quest-tabs" role="tablist" aria-label="Kategori Ensiklopedia" style={{ flexDirection: "row", marginTop: 12 }}>
+              {([
+                { id: "karakter" as EncCategory, label: "Karakter" },
+                { id: "monster" as EncCategory, label: "Monster" },
+                { id: "bangunan" as EncCategory, label: "Bangunan" },
+              ]).map((c) => {
+                const total = ENCYCLOPEDIA.filter((e) => e.category === c.id).length;
+                const opened = ENCYCLOPEDIA.filter(
+                  (e) => e.category === c.id &&
+                    encPieces(encUnlocked, e) >= e.lines.length,
+                ).length;
+                return (
+                  <button
+                    key={c.id}
+                    role="tab"
+                    aria-selected={encTab === c.id}
+                    className={`quest-tab${encTab === c.id ? " active" : ""}`}
+                    style={{ flex: 1, textAlign: "center" }}
+                    onClick={() => setEncTab(c.id)}
+                  >
+                    {c.label} {opened}/{total}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="quest-list">
+              {ENCYCLOPEDIA.filter((e) => e.category === encTab).map((e) => {
+                const pieces = encPieces(encUnlocked, e);
+                const full = pieces >= e.lines.length;
+                return (
+                  <div key={e.id} className={`quest-row${pieces > 0 ? "" : " locked"}`}>
+                    <div className="quest-head">
+                      <span aria-hidden="true">{pieces > 0 ? e.icon : "❓"}</span>
+                      <strong>{pieces > 0 ? e.name : "???"}</strong>
+                      <span className="quest-from">
+                        {pieces}/{e.lines.length} info
+                      </span>
+                    </div>
+                    {e.lines.slice(0, pieces).map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                    {!full && (
+                      <p>
+                        {pieces === 0
+                          ? "Belum dikenal. Tanya warga lewat bubble “Tentang …” di dialog, atau temui langsung."
+                          : "Masih ada info tersembunyi. Tanya lagi lewat bubble “Tentang …” untuk membuka potongan berikutnya."}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {panel === "skills" && (
+        <div className="overlay" role="dialog" aria-label="Panel skill Raka">
+          <div className="plate panel">
+            <div className="panel-head">
+              <h2>Skill Raka</h2>
+              <button className="btn small" aria-label="Tutup panel skill" onClick={closePanel}>
+                ✕ Tutup
+              </button>
+            </div>
+            <p className="panel-sub">
+              Naik level butuh 100 × level saat ini. XP dari aktivitas skill
+              itu dan menyelesaikan misi yang relevan.
+            </p>
+            <div className="quest-list">
+              {skills.map((sk) => (
+                <div key={sk.id} className="quest-row">
+                  <div className="quest-head">
+                    <strong>{sk.name}</strong>
+                    <span className="quest-from">Lv{sk.level}/10</span>
+                  </div>
+                  <div className="skill-xp-bar" aria-label={`XP ${sk.name} ${sk.xp} dari ${sk.xpNext || "maks"}`}>
+                    <div
+                      className="skill-xp-fill"
+                      style={{ width: `${sk.xpNext ? Math.min(100, (sk.xp / sk.xpNext) * 100) : 100}%` }}
+                    />
+                  </div>
+                  <span className="quest-progress">
+                    {sk.xpNext ? `XP ${sk.xp}/${sk.xpNext} ke Lv${sk.level + 1}` : "Level maksimum"}
+                  </span>
+                  {sk.effects.map((fx) => (
+                    <span key={fx} className="quest-reward">{fx}</span>
+                  ))}
+                </div>
+              ))}
+              {skills.length === 0 && <p className="panel-sub">Memuat skill...</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
       {panel === "quests" && (
         <div className="overlay">
-          <div className="panel plate" role="dialog" aria-label="Panel misi">
+          <div className="panel plate quest-panel" role="dialog" aria-label="Panel misi">
             <div className="panel-head">
               <h2>Misi</h2>
               <span className="slot-count">
@@ -1281,72 +1580,136 @@ function GameScreen({
                 ✕ Tutup
               </button>
             </div>
-            <p className="panel-sub">
-              Panel ini hanya berisi misi aktif, Misi Utama di atas dan Misi
-              Biasa di bawah. Misi tidak pernah terambil otomatis: bicara
-              dengan pemberi berpenanda ★! emas atau ! kuning lalu tekan
-              Ambil Misi.
-            </p>
-              <div className="quest-list">
-              {(["main", "side"] as const).map((category) => {
-                const active = quests.filter(
-                  (q) => q.status === "active" && q.category === category,
-                );
-                return (
-                  <div key={category} className="quest-section">
-                    <h3 className={category === "main" ? "quest-section-main" : ""}>
-                      {category === "main" ? "★ Misi Utama" : "Misi Biasa"}
-                    </h3>
-                    {active.length === 0 && (
-                      <p className="panel-sub">
-                        {category === "main"
-                          ? "Belum ada Misi Utama aktif. Pemberi Misi Utama berpenanda ★! emas."
-                          : "Belum ada Misi Biasa aktif. Pemberi Misi Biasa berpenanda ! kuning."}
-                      </p>
-                    )}
-                    {active.map((q) => (
-                      <div key={q.npc} className={`quest-row ${q.status} ${q.category}`}>
-                        <div className="quest-head">
-                          <span className="quest-mark" aria-hidden="true">
-                            {q.category === "main" ? "★?" : "?"}
+            {(() => {
+              const cats = [
+                { id: "main" as const, label: "Misi Utama", icon: "★" },
+                { id: "side" as const, label: "Misi Biasa", icon: "!" },
+                { id: "daily" as const, label: "Misi Harian", icon: "◆" },
+              ];
+              const list = quests.filter((q) => q.category === questTab);
+              const order = (q: QuestSummary) =>
+                q.status === "active" ? 0 : q.locked ? 2 : q.status === "done" ? 3 : 1;
+              const sorted = [...list].sort((a, b) => order(a) - order(b));
+              const selected =
+                sorted.find((q) => q.npc === selectedQuest) ?? sorted[0];
+              const statusLabel = (q: QuestSummary) =>
+                q.locked ? "Terkunci"
+                : q.status === "active" ? "Sedang Berlangsung"
+                : q.status === "done" ? "Selesai" : "Tersedia";
+              return (
+                <div className="quest-menu">
+                  <div className="quest-left">
+                    <div className="quest-tabs" role="tablist" aria-label="Kategori misi">
+                      {cats.map((c) => (
+                        <button
+                          key={c.id}
+                          role="tab"
+                          aria-selected={questTab === c.id}
+                          className={`quest-tab${questTab === c.id ? " active" : ""}`}
+                          onClick={() => { setQuestTab(c.id); setSelectedQuest(null); }}
+                        >
+                          <span aria-hidden="true">{c.icon}</span> {c.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="quest-list quest-menu-list">
+                      {sorted.map((q) => (
+                        <button
+                          key={q.npc}
+                          className={`quest-menu-item${selected?.npc === q.npc ? " selected" : ""}${q.locked ? " locked" : ""}${q.status === "done" ? " done" : ""}`}
+                          aria-label={`Lihat detail misi ${q.title}`}
+                          onClick={() => setSelectedQuest(q.npc)}
+                        >
+                          <span className="quest-menu-mark" aria-hidden="true">
+                            {q.locked ? "🔒" : q.status === "active" ? "?" : q.status === "done" ? "✓" : q.category === "main" ? "★!" : "!"}
                           </span>
-                          <strong>{q.title}</strong>
-                          <span className="quest-from">
-                            {q.name} · tahap {Math.min(q.stage, q.totalStages)}/{q.totalStages}
+                          <span className="quest-menu-text">
+                            <strong>{q.title}</strong>
+                            <small>
+                              {statusLabel(q)} · {q.name} · {q.giverMap ?? ""} · {q.distanceM ?? 0}m
+                            </small>
                           </span>
-                        </div>
-                        <p>{q.objective}</p>
-                        {q.stages && (
-                          <div className="main-stage-list">
-                            {q.stages.map((stage, i) => (
-                              <div key={i} className={`main-stage ${stage.status}`}>
-                                <span>{stage.status === "done" ? "✓" : stage.status === "active" ? "★" : "🔒"}</span>
-                                <span>{stage.title}</span>
-                                <small>{stage.chapter}</small>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <span className="quest-reward">Hadiah: {q.reward}</span>
-                        <span className="quest-progress">{q.progress}</span>
-                        <div className="shop-actions">
-                          <button
-                            className="btn small"
-                            aria-label={`Lepas misi ${q.title}`}
-                            onClick={() => gameRef.current?.releaseQuest(q.npc)}
-                          >
-                            Lepas Misi
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                        </button>
+                      ))}
+                      {sorted.length === 0 && (
+                        <p className="panel-sub">Belum ada misi di kategori ini.</p>
+                      )}
+                    </div>
                   </div>
-                );
-              })}
-            </div>
-            <div className="panel-actions">
-              <button className="btn" onClick={closePanel}>Tutup</button>
-            </div>
+                  <div className="quest-detail">
+                    {selected ? (
+                      <>
+                        <h3>{selected.title}</h3>
+                        <p className="quest-detail-giver">
+                          📍 {selected.name} · {selected.giverMap ?? ""}
+                          {selected.chapter ? ` · ${selected.chapter}` : ""}
+                        </p>
+                        <div className="quest-steps">
+                          <p>▶ {selected.objective}</p>
+                          {selected.progress && <p>▶ {selected.progress}</p>}
+                          {selected.locked && selected.lockReason && (
+                            <p>🔒 {selected.lockReason}</p>
+                          )}
+                        </div>
+                        {selected.description && (
+                          <p className="quest-detail-desc">{selected.description}</p>
+                        )}
+                        <p className="quest-reward-title">Hadiah:</p>
+                        <div className="reward-cards">
+                          {(selected.rewardCards ?? []).map((card) => (
+                            <div key={card.label} className="reward-card">
+                              <span className="reward-card-label">{card.label}</span>
+                              <span className="reward-card-amount">{card.amount}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="shop-actions">
+                          {!selected.locked &&
+                            (selected.status === "available" || selected.status === "offered") && (
+                              <button
+                                className="btn small primary"
+                                aria-label={`Ambil misi ${selected.title}`}
+                                onClick={() => gameRef.current?.acceptQuestFromPanel(selected.npc)}
+                              >
+                                Ambil Misi
+                              </button>
+                            )}
+                          {selected.status === "active" && !selected.tracked && (
+                            <button
+                              className="btn small primary"
+                              aria-label={`Ikuti misi ${selected.title}`}
+                              onClick={() => gameRef.current?.setTrackedQuest(selected.npc)}
+                            >
+                              Ikuti
+                            </button>
+                          )}
+                          {selected.status === "active" && selected.tracked && (
+                            <button
+                              className="btn small"
+                              aria-label={`Berhenti mengikuti misi ${selected.title}`}
+                              onClick={() => gameRef.current?.setTrackedQuest("")}
+                            >
+                              Berhenti Ikuti
+                            </button>
+                          )}
+                          {selected.status === "active" && selected.category !== "main" && (
+                            <button
+                              className="btn small"
+                              aria-label={`Lepas misi ${selected.title}`}
+                              onClick={() => gameRef.current?.releaseQuest(selected.npc)}
+                            >
+                              Lepas Misi
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="panel-sub">Pilih misi di daftar untuk melihat detailnya.</p>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1444,66 +1807,116 @@ function GameScreen({
           </div>
         </div>
       )}
-
-      {panel === "pause" && (
+      {panel === "pause" && screen === "world" && (
         <div className="overlay">
           <div className="panel plate" role="dialog" aria-label="Menu jeda">
             <div className="panel-head">
-              <h2>Menu Jeda</h2>
+              <h2>Menu</h2>
               <button className="btn small" onClick={closePanel} aria-label="Tutup menu jeda">
                 ✕ Tutup
               </button>
             </div>
-            <p className="panel-sub">Masuk sebagai <strong>{username}</strong></p>
-            <div className="front-menu-list">
+            <p className="panel-sub">
+              Permainan dijeda. Kembali ke Menu Utama akan menyimpan progress
+              ke Autosave dulu, lalu keluar dari dunia simulasi ke menu awal.
+            </p>
+            <div className="panel-actions">
               <button className="btn primary" onClick={closePanel}>
-                Lanjut Bermain
+                Lanjutkan Bermain
+              </button>
+              <button className="btn" onClick={() => setPanel("save")}>
+                Simpan Progress
+              </button>
+              <button className="btn" onClick={() => setPanel("howto")}>
+                Cara Bermain
               </button>
               <button
-                className="btn"
-                onClick={() => {
-                  closePanel();
-                  setFreeGamesOpen(true);
-                }}
+                className="btn danger"
+                disabled={exiting}
+                onClick={() => void exitToMainMenu()}
               >
-                Mini Games
-              </button>
-              <button
-                className="btn"
-                onClick={() => {
-                  closePanel();
-                  setEncOpen(true);
-                }}
-              >
-                Ensiklopedia
-              </button>
-              <button className="btn" onClick={exitToMenu}>
-                Kembali ke Menu Utama
-              </button>
-              <button className="btn danger" onClick={onLogout}>
-                Keluar Akun
+                {exiting ? "Menyimpan…" : "Kembali ke Menu Utama"}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {freeGamesOpen && (
-        <MiniGamesScreen onBack={() => setFreeGamesOpen(false)} />
+      {panel === "howto" && (
+        <div className="overlay">
+          <div className="panel plate" role="dialog" aria-label="Cara Bermain">
+            <div className="panel-head">
+              <h2>Cara Bermain</h2>
+              <button className="btn small" onClick={closePanel} aria-label="Tutup Cara Bermain">
+                ✕ Tutup
+              </button>
+            </div>
+            <div className="quest-list">
+              {[
+                ["Berjalan", "WASD / tombol panah, atau joystick di layar sentuh."],
+                ["Aksi", "E / Spasi / tombol AKSI untuk memakai alat, bicara, memetik, menjual, dan tidur."],
+                ["Alat", "Tombol 1-4 atau Q untuk berganti cangkul, bibit, gembor, dan tangan."],
+                ["Tas & Misi", "B / I membuka tas 100 slot, L membuka panel misi."],
+                ["Berkebun", "Cangkul petak, tanam bibit kangkung, siram tiap hari, panen, lalu jual di kotak penjualan dekat gudang."],
+                ["Warga & Misi", "Tanda ! di atas kepala berarti misi baru, ? berarti misi sedang berjalan. Garis jejak di tanah menuntun ke target misi yang diikuti."],
+                ["Pindah Map", "Lewat gerbang atau pintu bertanda nama tujuan, tekan E untuk teleport ke map berikutnya."],
+                ["Menu Jeda", "Tombol Menu atau Esc membuka menu jeda, termasuk Kembali ke Menu Utama sesudah autosave."],
+                ["Terjebak", "Tombol U / Bebas memindahkan Raka ke titik kosong terdekat."],
+              ].map(([title, body]) => (
+                <div key={title} className="quest-row">
+                  <div className="quest-head"><strong>{title}</strong></div>
+                  <p>{body}</p>
+                </div>
+              ))}
+            </div>
+            <div className="panel-actions">
+              <button className="btn" onClick={closePanel}>Tutup</button>
+            </div>
+          </div>
+        </div>
       )}
 
-      {encOpen && (
-        <EncyclopediaPanel
-          unlocked={gameRef.current?.snapshot().encyclopedia?.unlocked ?? []}
-          pieces={gameRef.current?.snapshot().encyclopedia?.pieces ?? {}}
-          onClose={() => setEncOpen(false)}
-        />
+      {panel === "settings" && (
+        <div className="overlay">
+          <div className="panel plate" role="dialog" aria-label="Pengaturan">
+            <div className="panel-head">
+              <h2>Pengaturan</h2>
+              <button className="btn small" onClick={closePanel} aria-label="Tutup Pengaturan">
+                ✕ Tutup
+              </button>
+            </div>
+            <p className="panel-sub">Pengaturan tampilan awal di dunia simulasi.</p>
+            <div className="panel-actions">
+              <button
+                className="btn"
+                aria-label="Atur panel info awal"
+                onClick={toggleInfo}
+              >
+                Panel Info Awal: {infoCollapsed ? "Terlipat" : "Terbuka"}
+              </button>
+              <button
+                className="btn"
+                aria-label="Atur ukuran minimap awal"
+                onClick={() => setMinimapBig((v) => !v)}
+              >
+                Minimap Awal: {minimapBig ? "Besar" : "Kecil"}
+              </button>
+              <button className="btn primary" onClick={closePanel}>Selesai</button>
+            </div>
+          </div>
+        </div>
       )}
+
     </div>
   );
 }
 
-/* ================= Alur awal: loading, akun, menu utama ================= */
+/* =====================================================================
+   Lapisan khas Vercel: gerbang awal Loading -> Masuk/Buat Akun -> Game.
+   GameApp di atas adalah game hasil porting dari artifact; gerbang ini
+   mempertahankan sistem akun/sesi paket Vercel (token di localStorage,
+   verifikasi api.me, fallback localStorage di api.ts).
+   ===================================================================== */
 
 const LOADING_TIPS = [
   "Siram tanaman setiap hari supaya tumbuh subur dan cepat panen.",
@@ -1678,879 +2091,11 @@ function AuthScreen({
   );
 }
 
-type MenuView = "modes" | "story" | "new" | "load" | "settings" | "help";
-
-/* ---------- Ilustrasi Mode Select: Raka asli di bawah pohon rambutan ---------- */
-
-class IllusBoundary extends Component<
-  { children: ReactNode; fallback: ReactNode },
-  { failed: boolean }
-> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
-}
-
-function RakaWaveScene() {
-  const [phase, setPhase] = useState(0);
-  const acc = useRef(0);
-  useFrame((_, delta) => {
-    acc.current += delta;
-    if (acc.current > 0.05) {
-      const step = acc.current;
-      acc.current = 0;
-      setPhase((p) => p + step);
-    }
-  });
-  return (
-    <>
-      <SkyDome timeSeconds={phase * 0.35} />
-      <Raka
-        position={[1.55, getHillHeight(1.55, 1.05), 1.05]}
-        rotationY={-0.32}
-        wavePhase={phase}
-      />
-    </>
-  );
-}
-
-function MenuIllustration() {
-  return (
-    <div className="ms-illus" aria-hidden="true">
-      <IllusBoundary fallback={<div className="ms-illus-fallback">🌱</div>}>
-        <Canvas
-          dpr={[1, 1.75]}
-          camera={{ position: [0.3, 2.3, 9.6], fov: 40 }}
-          gl={{ antialias: true }}
-        >
-          <ambientLight intensity={0.85} />
-          <directionalLight position={[6, 10, 5]} intensity={1.35} />
-          <group position={[0, -0.7, 0]}>
-            <RakaWaveScene />
-            <RollingHills />
-            <ParkTree
-              position={[-1.85, getHillHeight(-1.85, -0.85), -0.85]}
-              scale={1.2}
-              variant="round"
-            />
-            <ParkTree
-              position={[3.6, getHillHeight(3.6, -1.7), -1.7]}
-              scale={0.85}
-              variant="ketapang"
-            />
-            <FlowerBed
-              position={[0.1, getHillHeight(0.1, 2.35), 2.35]}
-              width={2.2}
-            />
-            <StylizedCloud position={[-4.6, 6.6, -6]} scale={1.15} />
-            <StylizedCloud position={[4.9, 7.5, -7]} scale={0.9} />
-          </group>
-        </Canvas>
-      </IllusBoundary>
-      <div className="ms-illus-caption">
-        Raka di bawah pohon rambutan Kebun Kakek Tono
-      </div>
-    </div>
-  );
-}
-
-/* ---------- Layar Mode Select (menu utama) ---------- */
-
-interface MenuBoard {
-  id: string;
-  label: string;
-  sub?: string;
-  desc: string;
-  disabled?: boolean;
-  danger?: boolean;
-  onSelect: () => void;
-}
-
-function MainMenu({
-  username,
-  onStart,
-  onOpenMiniGames,
-  onLogout,
-  navSuspended,
-}: {
-  username: string;
-  onStart: (mode: "load" | "fresh", slot: SlotId) => void;
-  onOpenMiniGames: () => void;
-  onLogout: () => void;
-  navSuspended?: boolean;
-}) {
-  const queryClient = useQueryClient();
-  const [view, setView] = useState<MenuView>("modes");
-  const [hi, setHi] = useState(0);
-  const [confirmKey, setConfirmKey] = useState<string | null>(null);
-  const [encUnlocked, setEncUnlocked] = useState<{ unlocked: string[]; pieces: Record<string, number> } | null>(null);
-  const [infoPref, setInfoPref] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem("kebun-raka-info-collapsed");
-    } catch {
-      return null;
-    }
-  });
-
-  const savesQuery = useQuery({
-    queryKey: ["saves"],
-    queryFn: () => api.listSaves({}),
-  });
-  const saves = savesQuery.data?.saves ?? [];
-  const latestSave = [...saves].sort((a, b) =>
-    b.updated_at.localeCompare(a.updated_at),
-  )[0];
-  const deleteMutation = useMutation({
-    mutationFn: (slot: SlotId) => api.deleteSave({ slot }),
-    onSuccess: () => {
-      setConfirmKey(null);
-      void queryClient.invalidateQueries({ queryKey: ["saves"] });
-    },
-  });
-
-  const openEncyclopedia = async () => {
-    /* Ensiklopedia mengikuti simpanan terbaru akun ini (autosave
-       didahulukan, lalu slot manual terbaru). */
-    const auto = saves.find((s) => s.slot === "autosave");
-    const target = auto ?? latestSave;
-    if (!target) {
-      setEncUnlocked({ unlocked: [], pieces: {} });
-      return;
-    }
-    try {
-      const res = await api.getSave({ slot: target.slot });
-      setEncUnlocked({
-        unlocked: res.save?.state.encyclopedia?.unlocked ?? [],
-        pieces: res.save?.state.encyclopedia?.pieces ?? {},
-      });
-    } catch {
-      setEncUnlocked({ unlocked: [], pieces: {} });
-    }
-  };
-
-  const goView = (v: MenuView, startHi = 0) => {
-    setView(v);
-    setHi(startHi);
-    setConfirmKey(null);
-  };
-
-  const setInfoPrefStored = (v: "1" | "0") => {
-    try {
-      localStorage.setItem("kebun-raka-info-collapsed", v);
-    } catch { /* abaikan */ }
-    setInfoPref(v);
-  };
-
-  const latestDesc = latestSave
-    ? `${SLOT_LABELS[latestSave.slot]}: Hari ke-${latestSave.day} · ${formatRp(latestSave.money)} · disimpan ${formatSavedAt(latestSave.updated_at)}`
-    : null;
-
-  const boards: MenuBoard[] =
-    view === "modes"
-      ? [
-          {
-            id: "cerita",
-            label: "Mode Cerita",
-            sub: latestSave
-              ? `Lanjutkan: Hari ke-${latestSave.day} · ${formatRp(latestSave.money)}`
-              : "Kisah Ujian Warisan Kakek Tono",
-            desc: latestSave
-              ? `Masuk ke dunia simulasi kebun Kakek Tono. Simpanan terakhir ${latestDesc} — lanjutkan dari sana, atau mulai permainan baru.`
-              : "Masuk ke dunia simulasi: hidupkan kembali kebun Kakek Tono dan selesaikan Ujian Warisan selama satu tahun.",
-            onSelect: () => goView("story", latestSave ? 0 : 1),
-          },
-          {
-            id: "minigames",
-            label: "Mini Games Bebas",
-            sub: "5 permainan · kejar skor & rekor",
-            desc: "Lima mini game boss dalam mode bebas, tanpa misi dan tanpa mengubah kebunmu — main sepuasnya untuk mengejar skor dan memecahkan rekor akunmu.",
-            onSelect: onOpenMiniGames,
-          },
-          {
-            id: "ensiklopedia",
-            label: "Ensiklopedia",
-            sub: "Karakter · Monster · Bangunan",
-            desc: "Buku catatan Kampung Sukamaju: entri karakter, monster, dan bangunan yang terbuka dari cerita warga dan kunjunganmu. Entri baru memberi hadiah.",
-            onSelect: () => void openEncyclopedia(),
-          },
-          {
-            id: "pengaturan",
-            label: "Pengaturan",
-            sub: "Panel info & akun",
-            desc: "Atur keadaan awal panel info di dalam game dan kelola akunmu.",
-            onSelect: () => goView("settings"),
-          },
-          {
-            id: "bantuan",
-            label: "Cara Bermain",
-            sub: "Kontrol & panduan berkebun",
-            desc: "Kontrol, cara berkebun, berdagang, dan menyelesaikan misi — semua dijelaskan di sini.",
-            onSelect: () => goView("help"),
-          },
-          {
-            id: "keluar",
-            label: "Keluar Akun",
-            danger: true,
-            desc: `Keluar dari akun ${username}. Semua progress, simpanan, dan rekor tetap tersimpan aman di akun ini.`,
-            onSelect: onLogout,
-          },
-        ]
-      : view === "story"
-        ? [
-            {
-              id: "lanjutkan",
-              label: "Lanjutkan",
-              sub: latestSave
-                ? `Hari ke-${latestSave.day} · ${formatRp(latestSave.money)} · ${SLOT_LABELS[latestSave.slot]}`
-                : savesQuery.isPending
-                  ? "Memuat simpanan…"
-                  : "Belum ada simpanan",
-              desc: latestSave
-                ? `Muat simpanan terbaru akun ini — ${latestDesc}.`
-                : "Belum ada simpanan di akun ini. Mulai Permainan Baru dulu, ya.",
-              disabled: !latestSave,
-              onSelect: () => latestSave && onStart("load", latestSave.slot),
-            },
-            {
-              id: "baru",
-              label: "Permainan Baru",
-              sub: "Mulai dari hari pertama",
-              desc: "Mulai kisah dari hari pertama. Pilih slot yang kosong, atau timpa slot lama setelah konfirmasi.",
-              onSelect: () => goView("new"),
-            },
-            {
-              id: "muat",
-              label: "Muat Permainan",
-              sub: "Slot 1–3 & Autosave",
-              desc: "Lihat semua slot simpanan akun ini, muat yang kamu mau, atau hapus yang sudah tidak perlu.",
-              onSelect: () => goView("load"),
-            },
-            {
-              id: "kembali",
-              label: "Kembali",
-              desc: "Kembali ke daftar mode.",
-              onSelect: () => goView("modes"),
-            },
-          ]
-        : [];
-
-  const boardsRef = useRef(boards);
-  boardsRef.current = boards;
-  const hiRef = useRef(hi);
-  hiRef.current = hi;
-  const viewRef = useRef(view);
-  viewRef.current = view;
-
-  useEffect(() => {
-    if (navSuspended) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (encUnlocked !== null) {
-        if (e.key === "Escape") setEncUnlocked(null);
-        return;
-      }
-      const v = viewRef.current;
-      if (e.key === "Escape") {
-        if (v === "story" || v === "settings" || v === "help") goView("modes");
-        else if (v === "new" || v === "load") goView("story", 1);
-        return;
-      }
-      if (v !== "modes" && v !== "story") return;
-      const list = boardsRef.current;
-      if (list.length === 0) return;
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const dir = e.key === "ArrowDown" ? 1 : -1;
-        setHi((h) => {
-          let next = h;
-          for (let i = 0; i < list.length; i++) {
-            next = (next + dir + list.length) % list.length;
-            if (!list[next]?.disabled) break;
-          }
-          return next;
-        });
-      } else if (e.key === "Enter" || e.key === " ") {
-        const target = e.target as HTMLElement | null;
-        /* Tombol yang sedang fokus menangani Enter/Spasi sendiri. */
-        if (target && target.closest("button")) return;
-        e.preventDefault();
-        const board = list[hiRef.current];
-        if (board && !board.disabled) board.onSelect();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [navSuspended, encUnlocked]);
-
-  const slotRow = (slot: SlotId, forNewGame: boolean) => {
-    const preview = saves.find((s) => s.slot === slot);
-    const overwriteConfirm = confirmKey === `new-${slot}`;
-    const deleteConfirm = confirmKey === `del-${slot}`;
-    return (
-      <div key={slot} className="save-row">
-        <div className="save-info">
-          <strong>{SLOT_LABELS[slot]}</strong>
-          <span>
-            {preview
-              ? `Hari ke-${preview.day} · ${formatRp(preview.money)} · ${formatSavedAt(preview.updated_at)}`
-              : "Kosong"}
-          </span>
-        </div>
-        <div className="save-btns">
-          {forNewGame ? (
-            <button
-              className="btn primary small"
-              onClick={() => {
-                if (preview && !overwriteConfirm) {
-                  setConfirmKey(`new-${slot}`);
-                } else {
-                  onStart("fresh", slot);
-                }
-              }}
-            >
-              {preview ? (overwriteConfirm ? "Timpa & Mulai?" : "Mulai Baru") : "Mulai Baru"}
-            </button>
-          ) : (
-            <>
-              <button
-                className="btn primary small"
-                disabled={!preview}
-                onClick={() => preview && onStart("load", slot)}
-              >
-                Muat
-              </button>
-              {deleteConfirm ? (
-                <button
-                  className="btn danger small"
-                  disabled={deleteMutation.isPending}
-                  onClick={() => deleteMutation.mutate(slot)}
-                >
-                  Hapus?
-                </button>
-              ) : (
-                <button
-                  className="btn small"
-                  disabled={!preview}
-                  onClick={() => setConfirmKey(`del-${slot}`)}
-                >
-                  Hapus
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  const viewDesc: Partial<Record<MenuView, string>> = {
-    new: "Permainan Baru — pilih slot untuk memulai kisah dari hari pertama.",
-    load: "Muat Permainan — pilih simpanan yang ingin dimuat ke dunia simulasi.",
-    settings: "Pengaturan — panel info dalam game dan akunmu.",
-    help: "Cara Bermain — kontrol dan panduan berkebun.",
-  };
-  const descText =
-    view === "modes" || view === "story"
-      ? (boards[hi]?.desc ?? "")
-      : (viewDesc[view] ?? "");
-
-  return (
-    <div className={`front-screen modeselect-screen${navSuspended ? " suspended" : ""}`} aria-hidden={navSuspended || undefined}>
-      <div className="ms-layout">
-        <div className="ms-main">
-          <div className="ms-left">
-            <header className="ms-header">
-              <div className="ms-eyebrow">🌱 Kebun Raka</div>
-              <h1 className="ms-title">Mode Select</h1>
-              <p className="ms-player">
-                Pemain: <strong>{username}</strong>
-              </p>
-            </header>
-
-            {(view === "modes" || view === "story") && (
-              <div className="ms-boards" role="menu" aria-label="Pilih mode permainan">
-                {boards.map((b, i) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    role="menuitem"
-                    className={`ms-board${i === hi ? " selected" : ""}${b.danger ? " danger" : ""}`}
-                    disabled={b.disabled}
-                    aria-current={i === hi ? "true" : undefined}
-                    onMouseEnter={() => setHi(i)}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      b.onSelect();
-                    }}
-                  >
-                    {i === hi && <span className="ms-tri top" aria-hidden="true" />}
-                    <span className="ms-board-label">{b.label}</span>
-                    {b.sub && <span className="ms-board-sub">{b.sub}</span>}
-                    {i === hi && <span className="ms-tri bottom" aria-hidden="true" />}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {view === "new" && (
-              <div className="ms-panel plate">
-                <div className="front-back-row">
-                  <button className="btn small" onClick={() => goView("story", 1)}>
-                    ← Kembali
-                  </button>
-                </div>
-                <h2 className="front-heading">Permainan Baru</h2>
-                <p className="front-note">
-                  Pilih slot untuk memulai. Slot yang sudah berisi akan
-                  ditimpa setelah konfirmasi.
-                </p>
-                <div className="save-list">
-                  {(["1", "2", "3"] as SlotId[]).map((slot) => slotRow(slot, true))}
-                </div>
-              </div>
-            )}
-
-            {view === "load" && (
-              <div className="ms-panel plate">
-                <div className="front-back-row">
-                  <button className="btn small" onClick={() => goView("story", 2)}>
-                    ← Kembali
-                  </button>
-                </div>
-                <h2 className="front-heading">Muat Permainan</h2>
-                <div className="save-list">
-                  {SLOT_ORDER.map((slot) => slotRow(slot, false))}
-                </div>
-              </div>
-            )}
-
-            {view === "settings" && (
-              <div className="ms-panel plate">
-                <div className="front-back-row">
-                  <button className="btn small" onClick={() => goView("modes", 3)}>
-                    ← Kembali
-                  </button>
-                </div>
-                <h2 className="front-heading">Pengaturan</h2>
-                <div className="ms-setting-row">
-                  <div className="ms-setting-info">
-                    <strong>Panel info dalam game</strong>
-                    <p className="front-note">
-                      Keadaan awal panel tujuan di kiri atas saat masuk dunia
-                      simulasi. Di dalam game panel tetap bisa dibuka-tutup
-                      dengan tombol mata.
-                    </p>
-                  </div>
-                  <div className="save-btns">
-                    <button
-                      className={`btn small${infoPref === "1" ? " primary" : ""}`}
-                      onClick={() => setInfoPrefStored("1")}
-                    >
-                      Terlipat
-                    </button>
-                    <button
-                      className={`btn small${infoPref === "0" ? " primary" : ""}`}
-                      onClick={() => setInfoPrefStored("0")}
-                    >
-                      Terbuka
-                    </button>
-                  </div>
-                </div>
-                <p className="front-note">
-                  {infoPref === null
-                    ? "Saat ini: otomatis — terlipat di layar kecil, terbuka di layar lebar."
-                    : "Pilihan tersimpan di browser ini dan dipakai setiap masuk dunia simulasi."}
-                </p>
-                <div className="ms-setting-row">
-                  <div className="ms-setting-info">
-                    <strong>Akun</strong>
-                    <p className="front-note">
-                      Masuk sebagai {username}. Progress, simpanan, rekor
-                      mini game, dan ensiklopedia terikat ke akun ini.
-                    </p>
-                  </div>
-                  <button className="btn danger small" onClick={onLogout}>
-                    Keluar Akun
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {view === "help" && (
-              <div className="ms-panel plate">
-                <div className="front-back-row">
-                  <button className="btn small" onClick={() => goView("modes", 4)}>
-                    ← Kembali
-                  </button>
-                </div>
-                <h2 className="front-heading">Cara Bermain</h2>
-                <div className="front-help">
-                  <p><strong>Bergerak:</strong> WASD / tombol panah, atau joystick di layar sentuh.</p>
-                  <p><strong>Aksi & bicara:</strong> tombol E / Spasi, atau tombol AKSI.</p>
-                  <p><strong>Tas:</strong> tombol B. <strong>Misi:</strong> tombol L. <strong>Menu jeda:</strong> tombol Esc atau tombol Menu.</p>
-                  <p><strong>Berkebun:</strong> cangkul petak, tanam bibit dari tas, siram tiap hari, lalu panen dan jual hasilmu.</p>
-                  <p><strong>Tidur:</strong> masuk rumah Kakek dan tidur untuk berganti hari; progress tersimpan otomatis (autosave).</p>
-                  <p><strong>Tujuan:</strong> hidupkan kembali kebun dan pohon rambutan raksasa lewat Misi Utama Ujian Warisan.</p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <MenuIllustration />
-        </div>
-
-        <footer className="ms-descbar">
-          <p className="ms-desc" role="status">
-            {descText}
-          </p>
-          <div className="ms-hints" aria-hidden="true">
-            {(view === "modes" || view === "story") && (
-              <>
-                <span className="ms-hint"><b>↑↓</b> Pilih</span>
-                <span className="ms-hint"><b>Enter</b> OK</span>
-              </>
-            )}
-            {view !== "modes" && (
-              <span className="ms-hint"><b>Esc</b> Kembali</span>
-            )}
-          </div>
-        </footer>
-      </div>
-
-      {encUnlocked !== null && (
-        <EncyclopediaPanel
-          unlocked={encUnlocked.unlocked}
-          pieces={encUnlocked.pieces}
-          onClose={() => setEncUnlocked(null)}
-        />
-      )}
-    </div>
-  );
-}
-
-function EncyclopediaPanel({
-  unlocked,
-  pieces = {},
-  onClose,
-}: {
-  unlocked: string[];
-  /** Ensiklopedia bertahap: potongan info terbuka per entri. */
-  pieces?: Record<string, number>;
-  onClose: () => void;
-}) {
-  const [cat, setCat] = useState<EncCategory>("karakter");
-  const unlockedSet = new Set(unlocked);
-  const encState = { unlocked, pieces };
-  const totalAll = ENCYCLOPEDIA.length;
-  const totalOpen = ENCYCLOPEDIA.filter((e) => unlockedSet.has(e.id)).length;
-  const pct = totalAll ? Math.round((totalOpen / totalAll) * 100) : 0;
-  const cats: EncCategory[] = ["karakter", "monster", "bangunan"];
-  return (
-    <div className="overlay">
-      <div className="panel plate enc-panel" role="dialog" aria-label="Ensiklopedia Kampung Sukamaju">
-        <div className="panel-head">
-          <h2>📖 Ensiklopedia</h2>
-          <button className="btn small" onClick={onClose} aria-label="Tutup ensiklopedia">
-            ✕ Tutup
-          </button>
-        </div>
-        <p className="panel-sub">
-          Terbuka penuh {totalOpen} dari {totalAll} entri ({pct}%). Info
-          entri terbuka sedikit demi sedikit: tanya warga lewat bubble
-          “Tentang …” di percakapan atau kunjungi langsung tempatnya —
-          tiap potongan memberi hadiah Rp75. Sepuluh entri lengkap dalam
-          satu kategori memberi bonus Rp2.500; kategori yang lengkap
-          memberi Rp10.000 dan item kenang-kenangan.
-        </p>
-        <div className="enc-tabs">
-          {cats.map((c) => {
-            const open = ENCYCLOPEDIA.filter(
-              (e) => e.cat === c && unlockedSet.has(e.id),
-            ).length;
-            return (
-              <button
-                key={c}
-                className={"btn small" + (cat === c ? " primary" : "")}
-                onClick={() => setCat(c)}
-              >
-                {ENC_CATEGORY_LABEL[c]} ({open}/{ENCYCLOPEDIA_TOTALS[c]})
-              </button>
-            );
-          })}
-        </div>
-        <div className="enc-grid">
-          {ENCYCLOPEDIA.filter((e) => e.cat === cat).map((entry) => {
-            const open = unlockedSet.has(entry.id);
-            const pieceCount = encPiecesOf(encState, entry);
-            const partial = !open && pieceCount > 0;
-            return (
-              <div key={entry.id} className={"enc-card" + (open ? "" : " locked")}>
-                <div className="enc-card-head">
-                  <span className={"enc-icon" + (open || partial ? "" : " silhouette")} aria-hidden="true">
-                    {entry.icon}
-                  </span>
-                  <strong>{open || partial ? entry.name : "???"}</strong>
-                </div>
-                {open || partial ? (
-                  <>
-                    <dl className="enc-fields">
-                      {entry.fields.map((f, i) =>
-                        i < pieceCount ? (
-                          <div key={f.label}>
-                            <dt>{f.label}</dt>
-                            <dd>{f.value}</dd>
-                          </div>
-                        ) : (
-                          <div key={f.label} className="enc-field locked">
-                            <dt>{f.label}</dt>
-                            <dd>???</dd>
-                          </div>
-                        ),
-                      )}
-                    </dl>
-                    {partial && (
-                      <p className="enc-partial-note">
-                        Info terbuka {pieceCount}/{entry.fields.length} — tanya lagi lewat bubble “Tentang {entry.name}”.
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <p className="enc-hint">🔒 {entry.cara}</p>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function MiniGamesScreen({ onBack }: { onBack: () => void }) {
-  const queryClient = useQueryClient();
-  const scoresQuery = useQuery({
-    queryKey: ["minigame-scores"],
-    queryFn: () => api.getMiniGameScores(),
-  });
-  const scores: MiniGameScore[] = scoresQuery.data?.scores ?? [];
-  const [playing, setPlaying] = useState<RegionId | null>(null);
-  const [result, setResult] = useState<{
-    region: RegionId;
-    score: number;
-    stars: number;
-    isRecord: boolean;
-    best: number;
-  } | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-
-  /* Fokus masuk ke dialog saat terbuka, Tab berputar di dalam dialog,
-     dan Esc menutup. Tanpa ini fokus keyboard tertinggal di papan menu
-     di belakang modal (bug lama: Tab tidak pernah mencapai tombol). */
-  useEffect(() => {
-    if (playing) return;
-    const panel = panelRef.current;
-    if (!panel) return;
-    panel.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        if (result) setResult(null);
-        else onBack();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const focusables = panel.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0]!;
-      const last = focusables[focusables.length - 1]!;
-      const active = document.activeElement as HTMLElement | null;
-      if (e.shiftKey && (active === first || active === panel)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, [playing, result, onBack]);
-
-  const handleFinishScore = async (score: number) => {
-    const region = playing;
-    setPlaying(null);
-    if (!region) return;
-    const meta = MINIGAMES.find((m) => m.region === region)!;
-    try {
-      const r = await api.saveMiniGameScore({ game: region, score });
-      setResult({
-        region,
-        score: r.score,
-        stars: r.stars,
-        isRecord: r.is_record,
-        best: r.best_score,
-      });
-      void queryClient.invalidateQueries({ queryKey: ["minigame-scores"] });
-    } catch {
-      const previous = scores.find((s) => s.game === region);
-      setResult({
-        region,
-        score,
-        stars: starsForScore(meta, score),
-        isRecord: score > (previous?.best_score ?? 0),
-        best: Math.max(score, previous?.best_score ?? 0),
-      });
-    }
-  };
-
-  if (playing) {
-    const record = scores.find((s) => s.game === playing);
-    /* Arena dirender lewat portal ke <body>: di atas semua lapisan menu
-       dan canvas ilustrasi 3D. */
-    return createPortal(
-      <BossMiniGame
-        region={playing}
-        mode="bebas"
-        previousBest={record?.best_score ?? 0}
-        onFinish={(_won, score) => void handleFinishScore(score)}
-        onExit={() => setPlaying(null)}
-      />,
-      document.body,
-    );
-  }
-
-  if (result) {
-    const meta = MINIGAMES.find((m) => m.region === result.region)!;
-    return createPortal(
-      <div className="overlay modal-top">
-        <div
-          className="panel plate"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Hasil mini game"
-          tabIndex={-1}
-          ref={panelRef}
-        >
-          <div className="panel-head">
-            <h2>{meta.title}</h2>
-            <button
-              className="btn small"
-              onClick={() => setResult(null)}
-              aria-label="Kembali ke daftar mini games"
-            >
-              ✕ Tutup
-            </button>
-          </div>
-          <div className="minigame-result">
-            <p className="minigame-result-score">Skor: {result.score}</p>
-            <p className="minigame-result-stars">{starString(result.stars)}</p>
-            <p>
-              {result.isRecord
-                ? "Rekor baru! Ini skor tertinggimu di mini game ini."
-                : `Rekor kamu: ${result.best}`}
-            </p>
-          </div>
-          <div className="front-menu-list">
-            <button
-              className="btn primary"
-              onClick={() => {
-                setResult(null);
-                setPlaying(result.region);
-              }}
-            >
-              Main Lagi
-            </button>
-            <button className="btn" onClick={() => setResult(null)}>
-              Daftar Mini Games
-            </button>
-            <button className="btn" onClick={onBack}>
-              Menu Utama
-            </button>
-          </div>
-        </div>
-      </div>,
-      document.body,
-    );
-  }
-
-  return createPortal(
-    <div className="overlay modal-top">
-      <div
-        className="panel plate"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Daftar mini games mode bebas"
-        tabIndex={-1}
-        ref={panelRef}
-      >
-        <div className="panel-head">
-          <h2>Mini Games — Mode Bebas</h2>
-          <button className="btn small" onClick={onBack} aria-label="Kembali ke menu">
-            ✕ Kembali
-          </button>
-        </div>
-        <p className="panel-sub">
-          Mini game boss 3D baru, mode bebas kejar skor bergelombang dengan
-          kombo sampai x5. Mode ini tidak mengubah kebun, misi, stamina,
-          atau uangmu; rekor tersimpan di akunmu.
-        </p>
-        <div className="minigame-list">
-          {MINIGAMES.map((meta) => {
-            const record = scores.find((s) => s.game === meta.region);
-            return (
-              <div key={meta.region} className="minigame-row">
-                <div className="minigame-info">
-                  <strong>{meta.title}</strong>
-                  <span className="minigame-boss">{meta.boss}</span>
-                  <span>{meta.desc}</span>
-                  <span className="minigame-record">
-                    {record
-                      ? `Rekor: ${record.best_score} · ${starString(record.stars)}`
-                      : "Rekor: belum ada — jadilah yang pertama!"}
-                  </span>
-                  <span className="minigame-thresholds">
-                    Bintang: ★ {meta.starThresholds[0]} · ★★ {meta.starThresholds[1]} · ★★★ {meta.starThresholds[2]}
-                  </span>
-                </div>
-                <button
-                  className="btn primary small"
-                  onClick={() => setPlaying(meta.region)}
-                >
-                  Main
-                </button>
-              </div>
-            );
-          })}
-        </div>
-        <div className="panel-actions">
-          <button className="btn" onClick={onBack}>
-            Kembali
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 export function App() {
-  const [phase, setPhase] = useState<"loading" | "auth" | "menu" | "game">(
-    "loading",
-  );
+  const [phase, setPhase] = useState<"loading" | "auth" | "app">("loading");
   const [bootReady, setBootReady] = useState(false);
   const [username, setUsername] = useState<string | null>(null);
-  const [gameStart, setGameStart] = useState<{
-    mode: "load" | "fresh";
-    slot: SlotId;
-    session: number;
-  } | null>(null);
-  const [menuGamesOpen, setMenuGamesOpen] = useState(false);
+  const [session, setSession] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -2571,13 +2116,12 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [session]);
 
   const handleLogout = () => {
     void api.logout().catch(() => undefined);
     setUsername(null);
-    setGameStart(null);
-    setMenuGamesOpen(false);
+    setSession((s) => s + 1);
     setPhase("auth");
   };
 
@@ -2585,7 +2129,7 @@ export function App() {
     return (
       <LoadingScreen
         ready={bootReady}
-        onFinish={() => setPhase(username ? "menu" : "auth")}
+        onFinish={() => setPhase(username ? "app" : "auth")}
       />
     );
   }
@@ -2595,40 +2139,17 @@ export function App() {
       <AuthScreen
         onAuthed={(name) => {
           setUsername(name);
-          setPhase("menu");
+          setPhase("app");
         }}
-      />
-    );
-  }
-
-  if (phase === "game" && gameStart) {
-    return (
-      <GameScreen
-        key={gameStart.session}
-        username={username}
-        startMode={gameStart.mode}
-        startSlot={gameStart.slot}
-        onExitToMenu={() => setPhase("menu")}
-        onLogout={handleLogout}
       />
     );
   }
 
   return (
-    <>
-      <MainMenu
-        username={username}
-        onStart={(mode, slot) => {
-          setGameStart({ mode, slot, session: Date.now() });
-          setPhase("game");
-        }}
-        onOpenMiniGames={() => setMenuGamesOpen(true)}
-        onLogout={handleLogout}
-        navSuspended={menuGamesOpen}
-      />
-      {menuGamesOpen && (
-        <MiniGamesScreen onBack={() => setMenuGamesOpen(false)} />
-      )}
-    </>
+    <GameApp
+      key={session}
+      username={username}
+      onLogout={handleLogout}
+    />
   );
 }

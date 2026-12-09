@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import type { KiboPose } from '../animation/choreography';
 import {
-  CrossbodyPinSatchel,
-  LayeredTealScarf,
-  SculptedChibiHand,
+CrossbodyPinSatchel,
+LayeredTealScarf,
+SculptedChibiHand,
 } from './RakaAccessories';
 import { RakaHead } from './RakaHead';
 import { getBatikSleeveTexture } from './rakaTextures';
@@ -30,7 +30,7 @@ function RakaArm({
 }) {
   const dir = side === 'left' ? -1 : 1;
   return (
-    <group position={[dir * 0.34, 0.82, 0]} rotation={[rotX, 0, rotZ]}>
+    <group name={side === "left" ? "anim-arm-left" : "anim-arm-right"} position={[dir * 0.34, 0.82, 0]} rotation={[rotX, 0, rotZ]}>
       {/* Smooth Raglan Shoulder */}
       <mesh scale={[1.02, 0.95, 0.95]} castShadow>
         <sphereGeometry args={[0.092, 20, 20]} />
@@ -54,7 +54,7 @@ function RakaArm({
 function RakaLeg({ side, rotX }: { side: 'left' | 'right'; rotX: number }) {
   const dir = side === 'left' ? -1 : 1;
   return (
-    <group position={[dir * 0.145, 0.44, 0]} rotation={[rotX, 0, 0]}>
+    <group name={side === "left" ? "anim-leg-left" : "anim-leg-right"} position={[dir * 0.145, 0.44, 0]} rotation={[rotX, 0, 0]}>
       {/* Cargo Shorts Leg */}
       <mesh position={[0, -0.09, 0]} castShadow>
         <cylinderGeometry args={[0.115, 0.122, 0.18, 22]} />
@@ -114,12 +114,13 @@ export const RakaCharacter: React.FC<RakaCharacterProps> = ({ pose }) => {
 
   return (
     <group
+      name="anim-body"
       position={pose.position}
       scale={pose.scale}
       rotation={[pose.bodyTiltX, pose.bodySpinY, 0]}
     >
       {/* Torso Bomber Hoodie */}
-      <mesh position={[0, 0.68, 0]} scale={[1.06, 1, 0.88]} castShadow receiveShadow>
+      <mesh name="anim-torso" position={[0, 0.68, 0]} scale={[1.06, 1, 0.88]} castShadow receiveShadow>
         <capsuleGeometry args={[0.27, 0.24, 18, 32]} />
         <meshStandardMaterial color={TERRACOTTA} roughness={0.68} />
       </mesh>

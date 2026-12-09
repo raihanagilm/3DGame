@@ -16,39 +16,47 @@ export const CaveLaneSegment: React.FC<CaveLaneSegmentProps> = ({
   length = 6,
   segmentIndex = 0,
 }) => {
-  const wallTex = useMemo(() => getMonsterSkinTexture('#44403c', '#292524'), []);
+  const wallTex = useMemo(() => getMonsterSkinTexture('#5b4c3d', '#3d3227'), []);
   return (
     <group position={position}>
       {/* Lantai 3 jalur */}
       <mesh position={[0, -0.05, -length / 2]} receiveShadow>
-        <boxGeometry args={[3.3, 0.1, length]} />
-        <meshStandardMaterial color="#57534e" roughness={1} />
+        <boxGeometry args={[9.2, 0.1, length]} />
+        <meshStandardMaterial color="#6d5c49" roughness={1} />
       </mesh>
-      {[-0.55, 0.55].map((x, i) => (
-        <mesh key={i} position={[x, 0.006, -length / 2]}>
+      {/* Garis pemisah jalur: lurus ke titik hilang di ujung koridor */}
+      {[-1.25, 1.25].map((x, i) => (
+        <mesh key={i} position={[x, 0.014, -length / 2]}>
+          <boxGeometry args={[0.06, 0.012, length]} />
+          <meshStandardMaterial color="#e7e5e4" roughness={0.85} />
+        </mesh>
+      ))}
+      {[-3.75, 3.75].map((x, i) => (
+        <mesh key={i} position={[x, 0.014, -length / 2]}>
           <boxGeometry args={[0.05, 0.012, length]} />
-          <meshStandardMaterial color="#a8a29e" roughness={0.9} />
+          <meshStandardMaterial color="#facc15" roughness={0.85} />
         </mesh>
       ))}
       {/* Tepi jalur luar */}
-      {[-1.62, 1.62].map((x, i) => (
-        <mesh key={i} position={[x, 0.03, -length / 2]} receiveShadow>
-          <boxGeometry args={[0.12, 0.16, length]} />
-          <meshStandardMaterial color="#44403c" roughness={1} />
+      {/* Dinding gua kiri-kanan, cukup lebar mengisi bingkai pandangan */}
+      {[-4.9, 4.9].map((x, i) => (
+        <mesh key={i} position={[x, 3.1, -length / 2]} receiveShadow>
+          <boxGeometry args={[1.0, 6.4, length]} />
+          <meshStandardMaterial map={wallTex} roughness={1} />
         </mesh>
       ))}
-      {/* Dinding gua kiri-kanan */}
-      {[-2.1, 2.1].map((x, i) => (
-        <mesh key={i} position={[x, 1.1, -length / 2]} receiveShadow>
-          <boxGeometry args={[0.8, 2.4, length]} />
-          <meshStandardMaterial map={wallTex} roughness={1} />
+      {/* Pilar batu di tepi dinding per segmen (penanda kedalaman teratur) */}
+      {[-4.35, 4.35].map((x, i) => (
+        <mesh key={i} position={[x, 2.85, -0.25]} castShadow receiveShadow>
+          <boxGeometry args={[0.34, 5.9, 0.5]} />
+          <meshStandardMaterial color="#4c3f31" roughness={1} />
         </mesh>
       ))}
       {/* Kristal dinding bergantian sisi per segmen */}
       {[0, 1].map((k) => {
         const side = (segmentIndex + k) % 2 === 0 ? -1 : 1;
         return (
-          <group key={k} position={[side * 1.62, 0.75 + k * 0.5, -1.5 - k * 3]}>
+          <group key={k} position={[side * 4.3, 0.75 + k * 0.5, -1.5 - k * 3]}>
             <mesh rotation={[0, 0, side * 0.7]}>
               <coneGeometry args={[0.09, 0.4, 6]} />
               <meshStandardMaterial color="#c084fc" emissive="#7e22ce" emissiveIntensity={0.7} roughness={0.3} />
@@ -60,10 +68,10 @@ export const CaveLaneSegment: React.FC<CaveLaneSegmentProps> = ({
           </group>
         );
       })}
-      {/* Batu lantai acak deterministik */}
+      {/* Batu lantai hanya di tepi luar jalur, tidak mengacaukan kisi 3 jalur */}
       {[0, 1, 2].map((k) => {
         const seed = segmentIndex * 3 + k;
-        const x = ((seed * 37) % 26) / 10 - 1.3;
+        const x = (k % 2 === 0 ? -1 : 1) * (4.0 + ((seed * 37) % 4) / 10);
         const z = -((seed * 53) % Math.max(2, length - 1)) - 0.5;
         return (
           <mesh key={k} position={[x, 0.03, z]} castShadow>

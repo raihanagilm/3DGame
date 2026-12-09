@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { getMonsterSkinTexture } from '../../textures';
-import { FloatingMotes, MistSheets, SceneFog, SkyDome } from '../shared';
+import { FloatingMotes, SceneFog } from '../shared';
 
 export interface SwampBackgroundProps {
   position?: [number, number, number];
@@ -27,7 +27,6 @@ export const SwampBackground: React.FC<SwampBackgroundProps> = ({
   const bankAngle = [0.4, 1.5, 2.6, 3.8, 5.1];
   return (
     <group position={position}>
-      <SkyDome color="#a7b98a" />
       <SceneFog color="#9caf7d" intensity={fogIntensity} />
       <ambientLight intensity={0.25 + lightLevel * 0.4} color="#d9e6b8" />
 
@@ -121,7 +120,6 @@ export const SwampBackground: React.FC<SwampBackgroundProps> = ({
         );
       })}
 
-      <MistSheets phase={phase} intensity={fogIntensity} color="#cfe3ae" y={0.55} spread={9} count={5} />
       <FloatingMotes phase={phase} count={16} color="#bef264" size={0.03} spread={8} height={1.6} opacity={0.55} />
     </group>
   );
