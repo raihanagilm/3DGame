@@ -9,6 +9,7 @@ import { playSfx, unlockSfx } from "./boss/game/sfx";
 import { MainMenu, type MenuItem } from "./MainMenu";
 import { ENCYCLOPEDIA, encPieces, type EncCategory } from "./encyclopedia";
 import type {
+CropId,
 Friendship,
 GameEvent,
 GameHandle,
@@ -37,12 +38,32 @@ const SLOT_ORDER: SlotId[] = ["1", "2", "3", "autosave"];
 const ITEM_META: Record<ItemId, { name: string; desc: string }> = {
   "bibit-kangkung": {
     name: "Bibit Kangkung",
-    desc: "Tanam di petak yang sudah dicangkul. Berkurang 1 tiap menanam.",
+    desc: "Sayur daun, tumbuh 2 hari disiram. Cocok musim hujan. Pilih dari tas untuk menanam.",
   },
   kangkung: {
     name: "Kangkung",
     desc: "Hasil panen. Jual di kotak penjualan dekat gudang, atau beri ke Kakek Tono dan Kevin.",
   },
+  "bibit-bayam": { name: "Bibit Bayam", desc: "Sayur daun, tumbuh 2 hari disiram. Cocok musim hujan. Pilih dari tas untuk menanam." },
+  bayam: { name: "Bayam", desc: "Hasil panen. Jual di kotak penjualan atau ke toko; Warteg dan Warung Bakso membeli lebih tinggi." },
+  "bibit-sawi": { name: "Bibit Sawi", desc: "Sayur daun, tumbuh 3 hari disiram. Cocok musim hujan. Pilih dari tas untuk menanam." },
+  sawi: { name: "Sawi", desc: "Hasil panen. Jual di kotak penjualan atau ke toko; Warteg dan Warung Bakso membeli lebih tinggi." },
+  "bibit-cabai": { name: "Bibit Cabai", desc: "Sayur buah, tumbuh 5 hari disiram. Cocok Awal Kemarau. Pilih dari tas untuk menanam." },
+  cabai: { name: "Cabai", desc: "Hasil panen bernilai tinggi. Jual di kotak penjualan atau ke toko." },
+  "bibit-tomat": { name: "Bibit Tomat", desc: "Sayur buah, tumbuh 4 hari disiram. Cocok Awal Kemarau. Pilih dari tas untuk menanam." },
+  tomat: { name: "Tomat", desc: "Hasil panen. Jual di kotak penjualan atau ke toko; Warteg dan Warung Bakso membeli lebih tinggi." },
+  "bibit-terong": { name: "Bibit Terong", desc: "Sayur buah, tumbuh 4 hari disiram. Cocok Awal Kemarau. Pilih dari tas untuk menanam." },
+  terong: { name: "Terong", desc: "Hasil panen. Jual di kotak penjualan atau ke toko." },
+  "bibit-wortel": { name: "Bibit Wortel", desc: "Tumbuh 5 hari disiram. Cocok Puncak Kemarau. Pilih dari tas untuk menanam." },
+  wortel: { name: "Wortel", desc: "Hasil panen. Jual di kotak penjualan atau ke toko." },
+  "bibit-jagung": { name: "Bibit Jagung", desc: "Tumbuh 6 hari disiram. Cocok Puncak Kemarau. Pilih dari tas untuk menanam." },
+  jagung: { name: "Jagung", desc: "Hasil panen bernilai tinggi. Jual di kotak penjualan atau ke toko." },
+  "bibit-kacang-panjang": { name: "Bibit Kacang Panjang", desc: "Sayur buah, tumbuh 4 hari disiram. Cocok Awal Kemarau. Pilih dari tas untuk menanam." },
+  "kacang-panjang": { name: "Kacang Panjang", desc: "Hasil panen. Jual di kotak penjualan atau ke toko." },
+  "bibit-timun": { name: "Bibit Timun", desc: "Sayur buah, tumbuh 3 hari disiram. Cocok Awal Kemarau. Pilih dari tas untuk menanam." },
+  timun: { name: "Timun", desc: "Hasil panen. Jual di kotak penjualan atau ke toko; Warteg dan Warung Bakso membeli lebih tinggi." },
+  "bibit-labu": { name: "Bibit Labu", desc: "Tumbuh 7 hari disiram. Cocok Puncak Kemarau. Pilih dari tas untuk menanam." },
+  labu: { name: "Labu", desc: "Hasil panen paling bernilai. Jual di kotak penjualan atau ke toko." },
   bunga: {
     name: "Bunga",
     desc: "Dipetik dari taman bunga. Nadia dan Nenek Aminah menyukainya.",
@@ -139,7 +160,7 @@ function ItemIcon({ id }: { id: ItemId }) {
     strokeLinecap: "round" as const,
     "aria-hidden": true,
   };
-  if (id === "bibit-kangkung")
+  if (id.startsWith("bibit-") && id !== "bibit-bunga")
     return (
       <svg {...common}>
         <path d="M12 21 V11" />
@@ -147,7 +168,7 @@ function ItemIcon({ id }: { id: ItemId }) {
         <path d="M12 9 q0 -6 6 -7 q0 6 -6 7" />
       </svg>
     );
-  if (id === "kangkung")
+  if (["kangkung","bayam","sawi","cabai","tomat","terong","wortel","jagung","kacang-panjang","timun","labu"].includes(id))
     return (
       <svg {...common}>
         <path d="M7 21 q-1 -8 3 -14 M12 21 q0 -9 2 -15 M17 21 q1 -7 -2 -12" />
@@ -195,7 +216,7 @@ function clockNow() {
   const mm = String(d.getMinutes()).padStart(2, "0");
   return `${hh}.${mm}`;
 }
-const CROP_ITEMS = new Set(["kangkung", "bunga"]);
+const CROP_ITEMS = new Set(["kangkung", "bayam", "sawi", "cabai", "tomat", "terong", "wortel", "jagung", "kacang-panjang", "timun", "labu", "bunga"]);
 const ANIMAL_ITEMS = new Set(["telur-ayam", "telur-bebek", "susu-kambing", "susu-sapi", "telur-emas", "susu-premium"]);
 const FISH_ITEMS = new Set(["ikan", "ikan-langka"]);
 function sellPriceFinal(skills: SkillSummary[], itemId: string, base: number) {
@@ -230,6 +251,7 @@ function GameApp({
   const pendingEntryRef = useRef<{ kind: "new" } | { kind: "load"; slot: SlotId } | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([
     { id: "bibit-kangkung", qty: 10 },
+    { id: "bibit-bayam", qty: 5 },
   ]);
   const [friendship, setFriendship] = useState<Friendship>({
     kakek: 0,
@@ -259,7 +281,7 @@ function GameApp({
   const [currentArea, setCurrentArea] = useState<{ name: string; blurb: string }>({
     name: "Kebun Kakek Tono",
     blurb:
-      "Hidupkan lagi kebun ini. Cangkul petak, tanam kangkung dari tas, siram tiap hari, panen, lalu jual di kotak dekat gudang. Pohon rambutan raksasa di tengah menunggu kebunnya subur lagi. Lewat gerbang selatan ada Kampung Tengah dan Jalan Kampung.",
+      "Hidupkan lagi kebun ini. Cangkul petak, tanam bibit sayuran dari tas, siram tiap hari, panen, lalu jual di kotak dekat gudang. Pohon rambutan raksasa di tengah menunggu kebunnya subur lagi. Lewat gerbang selatan ada Kampung Tengah dan Jalan Kampung.",
   });
   const [infoCollapsed, setInfoCollapsed] = useState<boolean>(() => {
     try {
@@ -632,7 +654,7 @@ function GameApp({
             </span>
           </div>
           <div className="stat plate">
-            <span className="label">Bibit / Kangkung</span>
+            <span className="label">Bibit / Hasil Panen</span>
             <span className="value" id="hud-harvest">
               10 / 0
             </span>
@@ -951,7 +973,7 @@ function GameApp({
           </svg>
           <span className="tname">Cangkul</span>
         </button>
-        <button className="tool" data-tool="bibit" aria-label="Alat bibit kangkung">
+        <button className="tool" data-tool="bibit" aria-label="Alat bibit, ketuk lagi untuk ganti jenis bibit">
           <span className="tkey">2</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
             <path d="M12 21 V11" />
@@ -1093,6 +1115,18 @@ function GameApp({
                   </strong>
                   <p>{selectedMeta.desc}</p>
                 </div>
+                {selectedItem.startsWith("bibit-") && selectedItem !== "bibit-bunga" && selectedQty > 0 && (
+                  <button
+                    className="btn primary"
+                    aria-label={`Pilih ${selectedMeta.name} untuk ditanam`}
+                    onClick={() => {
+                      gameRef.current?.selectSeed(selectedItem.slice(6) as CropId);
+                      closePanel();
+                    }}
+                  >
+                    Pilih Bibit Ini
+                  </button>
+                )}
                 {selectedItem === "pupuk" && selectedQty > 0 && (
                   <button className="btn primary" onClick={useFertilizer}>
                     Pakai Pupuk
@@ -1626,7 +1660,7 @@ function GameApp({
                           <span className="quest-menu-text">
                             <strong>{q.title}</strong>
                             <small>
-                              {statusLabel(q)} · {q.name} · {q.giverMap ?? ""} · {q.distanceM ?? 0}m
+                              {q.kindLabel ? `${q.kindLabel} · ` : ""}{statusLabel(q)} · {q.name} · {q.giverMap ?? ""} · {q.distanceM ?? 0}m
                             </small>
                           </span>
                         </button>
@@ -1645,6 +1679,7 @@ function GameApp({
                           {selected.chapter ? ` · ${selected.chapter}` : ""}
                         </p>
                         <div className="quest-steps">
+                          {selected.kindLabel && <p>Jenis tujuan: {selected.kindLabel}</p>}
                           <p>▶ {selected.objective}</p>
                           {selected.progress && <p>▶ {selected.progress}</p>}
                           {selected.locked && selected.lockReason && (
@@ -1857,7 +1892,8 @@ function GameApp({
                 ["Aksi", "E / Spasi / tombol AKSI untuk memakai alat, bicara, memetik, menjual, dan tidur."],
                 ["Alat", "Tombol 1-4 atau Q untuk berganti cangkul, bibit, gembor, dan tangan."],
                 ["Tas & Misi", "B / I membuka tas 100 slot, L membuka panel misi."],
-                ["Berkebun", "Cangkul petak, tanam bibit kangkung, siram tiap hari, panen, lalu jual di kotak penjualan dekat gudang."],
+                ["Berkebun", "Cangkul petak, pilih bibit dari tas (Kangkung, Bayam, Sawi, Cabai, Tomat, Terong, Wortel, Jagung, Kacang Panjang, Timun, Labu; tombol 2 lagi untuk ganti jenis), siram tiap hari, panen, lalu jual di kotak penjualan atau ke toko. Tiap jenis punya lama tumbuh dan musim cocok; luar musim tumbuh 1 hari lebih lama. Bibit lengkap di Toko Kelontong, sebagian di Warung Madura."],
+                ["Misi Beragam", "Misi bukan cuma antar sayur: ada panen jenis tertentu, kumpulkan sumber daya wilayah, kalahkan anak buah, rawat ternak, sampaikan pesan, belikan barang dari toko tertentu, dan beri hadiah kesukaan. Jenis tujuannya tertulis di panel Misi (L)."],
                 ["Warga & Misi", "Tanda ! di atas kepala berarti misi baru, ? berarti misi sedang berjalan. Garis jejak di tanah menuntun ke target misi yang diikuti."],
                 ["Pindah Map", "Lewat gerbang atau pintu bertanda nama tujuan, tekan E untuk teleport ke map berikutnya."],
                 ["Menu Jeda", "Tombol Menu atau Esc membuka menu jeda, termasuk Kembali ke Menu Utama sesudah autosave."],

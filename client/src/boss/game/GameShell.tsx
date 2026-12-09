@@ -15,7 +15,7 @@ import { getLastSfx, isSfxMuted, playSfx, resetLastSfx, setSfxMuted, stopSpraySf
 import { getLastRewardInfo, resetRewardSession } from './reward';
 import { fmtDtk, getDebug, resetDebugSession, setDebugEnabled } from './telemetry';
 import type { ScreenFxKind } from './juice';
-import { BACKDROP_THEMES, ThemedBackdrop } from './backdrop';
+import { ThemedBackdropCss } from './backdrop';
 import { REF } from './reference';
 
 export interface GameSceneProps {
@@ -280,17 +280,18 @@ export const GameShell: React.FC<{
   return (
     <div className={`game-shell${screenFx ? ` fx-${screenFx.kind}` : ''}`} onPointerDownCapture={unlockSfx}>
       <div className="game-canvas" {...pointerHandlers}>
+        {/* Latar 2D/CSS ringan di belakang canvas (bukan Three.js) */}
+        <ThemedBackdropCss gameId={gameId} />
         <Canvas
           key={sessionKey}
-          shadows
+          gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
+          style={{ position: 'relative', background: 'transparent' }}
           camera={{ position: cam.position, fov: cam.fov, near: 0.05, far: 120 }}
-          dpr={[1, 1.75]}
+          dpr={[1, 1.35]}
         >
-          <color attach="background" args={[BACKDROP_THEMES[gameId].canvas]} />
           <ambientLight intensity={0.7} />
           <hemisphereLight args={['#ffffff', '#cbd5e1', 0.45]} />
-          <directionalLight position={[4, 7, 4]} intensity={1.5} castShadow shadow-mapSize={[1024, 1024]} />
-          <ThemedBackdrop gameId={gameId} />
+          <directionalLight position={[4, 7, 4]} intensity={1.5} />
           <FirstFrameGate key={sessionKey} onReady={handleSceneReady} />
           <Scene
             mode={mode}

@@ -12,14 +12,13 @@ RockBurrowHole,
 SpikedObsidianHelmet,
 } from '../../assets/minigames/golem';
 import type { BurrowOccupant } from '../../assets/minigames/golem';
-import { CliffBackground } from '../../assets/backgrounds';
 import { RambutanTree } from '../../assets/resources';
 import type { GameSceneProps } from '../GameShell';
 import type { HudData } from '../Hud';
 import { drainEvents } from '../hooks';
 import { REF } from '../reference';
 import { playSfx } from '../sfx';
-import { AmbientParticles, JuiceLayer, emitJuice, emitScreenFx } from '../juice';
+import { JuiceLayer, emitJuice, emitScreenFx } from '../juice';
 import { fmtDtk, publishDebug } from '../telemetry';
 import { REWARD_LABELS, RewardBall, grantReward, FIRST_REWARD_AT, nextRewardDelay, nextRewardKind, noteRewardSpawn, rewardHudLabel, rewardScoreMultiplier, tickRewards, type RewardKind } from '../reward';
 import {
@@ -102,6 +101,7 @@ interface Occ {
   helmetSpinT?: number; // helm berputar sesudah pukulan keras (visual saja)
   dizzyT?: number; // mata berputar pusing + bintang di atas helm (visual saja)
   startleEyeT?: number; // mata membesar kaget sesaat sesudah kena pukul (visual saja)
+  spiralEyeT?: number; // mata berputar spiral sesudah kena Palu Emas (visual saja)
 }
 
 interface Sim {
@@ -147,15 +147,14 @@ interface Sim {
   totalHeadHits: number; // semua kepala berhasil digebuk sesi ini (Golem + Mini + pusing)
   lastSpawnInterval: number; // interval spawn terjadwal terakhir (telemetri debug)
   lastTap: string; // ketukan terakhir: lubang + kena/meleset (telemetri debug)
-  bonkFx: Array<{ hole: number; t: number; golden: boolean }>; // cincin debu + bintang bonk
+  bonkFx: Array<{ hole: number; t: number; golden: boolean; sameCount?: number }>; // cincin debu + bintang bonk
   missFx: Array<{ hole: number; t: number }>; // debu pukulan meleset
   consecutiveHits: number; // kena kepala berturut-turut tanpa meleset (teks BERUNTUN, visual saja)
   swingHole: number; // lubang ayunan palu berjalan (bayangan + debu tindak lanjut)
   goldenShakeT: number; // getar layar sangat kecil saat Palu Emas kena
   goldenTransitionT: number; // transisi berkilau palu -> Palu Emas
   starBurstFx: Array<{ hole: number; t: number }>; // ledakan kilau bintang diambil
-  holeIdle: number[]; // detik tiap lubang tidak dipakai (rumput tumbuh)
-  grassFallFx: Array<{ hole: number; t: number; amount: number }>; // rumput rontok saat Golem muncul
+  holeIdle: number[]; // detik tiap lubang tidak dipakai (tangan batu menggaruk tepi lubang lama)
   dirtFx: Array<{ hole: number; t: number; seed: number }>; // bongkahan tanah saat kepala menyembul
   holeCracks: number[]; // retakan tepi lubang bertahan sampai penghuni berikutnya muncul (0 = tidak ada)
   idleT: number; // detik sejak pukulan terakhir (ketukan palu saat diam, visual saja)
@@ -177,8 +176,6 @@ interface Sim {
   lastBonkAt: number;
   rubPending: boolean[]; // lubang yang kemunculan berikutnya menggosok kepala
   ribbonT: number; // pusaran pita emas di gagang palu saat kombo mencapai 5
-  hammerTrailFx: Array<{ x: number; z: number; angle: number; t: number }>; // jejak gerak palu antar lubang
-  lastTrailAt: number;
   centerDepth01: number; // lubang tengah tampak makin dalam (visual saja)
   rewardBurstFx: Array<{ hole: number; t: number }>; // ledakan palu mini Bola Hadiah diambil
   goldenEndFx: Array<{ x: number; z: number; t: number }>; // kilau Palu Emas pecah jatuh ke lantai
@@ -186,12 +183,9 @@ interface Sim {
   waveWaveT: number; // Golem lubang tengah melambai sebelum gelombang berikutnya
   sameHoleHitHole: number; // pukulan kena beruntun di lubang yang sama (visual saja)
   sameHoleHitCount: number;
-  butterflyT: number; // kupu-kupu hinggap di helm Golem (-1 = tidak ada)
-  butterflyHole: number;
-  butterflyCooldown: number;
-  goldenGlintT: number[]; // kilau emas singkat di tepi lubang yang dilewati Palu Emas
   patFx: Array<{ hole: number; t: number }>; // tangan batu menepuk tepi lubang pamit sesudah kena pukul
   duaGolemCd: number; // jeda pengumuman DUA GOLEM! agar sekali per kejadian
+  combo10T: number; // kilau emas semua lubang saat kombo mencapai 10 (visual saja)
   pendingEnd: (() => void) | null;
 }
 
@@ -247,7 +241,6 @@ const newSim = (): Sim => ({
   goldenTransitionT: 0,
   starBurstFx: [],
   holeIdle: [0, 0, 0, 0, 0, 0, 0, 0, 0],
-  grassFallFx: [],
   dirtFx: [],
   holeCracks: [0, 0, 0, 0, 0, 0, 0, 0, 0],
   idleT: 0,
@@ -269,8 +262,6 @@ const newSim = (): Sim => ({
   lastBonkAt: -99,
   rubPending: [false, false, false, false, false, false, false, false, false],
   ribbonT: 0,
-  hammerTrailFx: [],
-  lastTrailAt: -9,
   centerDepth01: 0,
   rewardBurstFx: [],
   goldenEndFx: [],
@@ -278,12 +269,9 @@ const newSim = (): Sim => ({
   waveWaveT: 0,
   sameHoleHitHole: -1,
   sameHoleHitCount: 0,
-  butterflyT: -1,
-  butterflyHole: 4,
-  butterflyCooldown: 7,
-  goldenGlintT: [0, 0, 0, 0, 0, 0, 0, 0, 0],
   patFx: [],
   duaGolemCd: 0,
+  combo10T: 0,
   pendingEnd: null,
 });
 
@@ -490,13 +478,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     }
   }
 
-  // Rumput lubang lama tidak dipakai: mulai tumbuh sesudah ~5 detik,
-  // penuh sesudah ~15 detik. Saat penghuni muncul rumputnya rontok.
-  const grassAmount = (hole: number) =>
-    Math.max(0, Math.min(1, ((sim.holeIdle[hole] ?? 0) - 5) / 10));
   function noteHoleUsed(hole: number) {
-    const amount = grassAmount(hole);
-    if (amount > 0.08) sim.grassFallFx.push({ hole, t: 0, amount });
     sim.holeIdle[hole] = 0;
     sim.holeCracks[hole] = 0; // retakan lama hilang saat penghuni berikutnya muncul
     // Lubang tengah yang sering dipakai tampak sedikit lebih dalam
@@ -589,13 +571,13 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     }
     sim.lastBonkHole = hole;
     sim.lastBonkAt = sim.t;
-    sim.bonkFx.push({ hole, t: 0, golden });
-    pulseHudHammer(); // ikon palu di samping skor bergetar sekali
     if (hole === sim.sameHoleHitHole) sim.sameHoleHitCount += 1;
     else {
       sim.sameHoleHitHole = hole;
       sim.sameHoleHitCount = 1;
     }
+    sim.bonkFx.push({ hole, t: 0, golden, sameCount: sim.sameHoleHitCount });
+    pulseHudHammer(); // ikon palu di samping skor bergetar sekali
     sim.neighborVibeFx.push({ hole, t: 0 }); // kerikil lubang tetangga ikut bergetar
     sim.emptyMissStreak = 0;
     sim.holeCracks[hole] = 1 + (sim.totalHeadHits % 5); // retakan halus bertahan di tepi lubang
@@ -605,6 +587,13 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     sim.consecutiveHits += 1;
     // Kombo mencapai 5: pusaran pita emas singkat di gagang palu.
     if (sim.consecutiveHits === 5) sim.ribbonT = 0.95;
+    // Kombo mencapai 10: semua lubang berkilau emas sekali serentak +
+    // teks kecil melayang di atas arena. SafeFloatingText menjepit dan
+    // menyusutkan teks ke bingkai aman HP/tablet agar muat utuh.
+    if (sim.consecutiveHits === 10) {
+      sim.combo10T = 1.45;
+      emitJuice({ x: 0, y: 2.95, z: -2.5, text: 'KOMBO HEBAT!', kind: 'gold', color: '#fde047', scale: 1.0, duration: 1.35 });
+    }
     if (sim.consecutiveHits >= 2) {
       emitJuice({
         x, y: y + 1.05, z,
@@ -749,7 +738,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       occ.startleEyeT = 0.5; // mata membesar kaget sesaat
       sim.patFx = sim.patFx.filter((fx) => fx.hole !== occ.hole);
       sim.patFx.push({ hole: occ.hole, t: 0 }); // tepukan pamit di tepi lubang
-      if (golden) occ.crossEyeT = 0.8;
+      if (golden) { occ.crossEyeT = 0.8; occ.spiralEyeT = 0.85; }
       if (bonkEffect(occ.hole, mx, 1.1, mz, golden) >= 3) occ.dizzyT = 0.95;
       if (golden || charged || sim.consecutiveHits >= 4) occ.helmetSpinT = 0.7;
       playSfx(charged ? 'chargedBonk' : 'bonk');
@@ -793,7 +782,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     sim.patFx.push({ hole: occ.hole, t: 0 }); // tepukan pamit di tepi lubang
     addHelmetDent(occ.hole);
     occ.dentGlintT = 0.65; // dent helm berkilau singkat sesudah pukulan
-    if (golden) { occ.crossEyeT = 0.8; occ.helmetGlintT = 0.75; }
+    if (golden) { occ.crossEyeT = 0.8; occ.helmetGlintT = 0.75; occ.spiralEyeT = 0.85; }
     if (bonkEffect(occ.hole, gx, 1.6, gz, golden) >= 3) occ.dizzyT = 0.95;
     if (golden || charged || sim.consecutiveHits >= 4) occ.helmetSpinT = 0.7;
     playSfx(charged ? 'chargedBonk' : 'bonk');
@@ -883,39 +872,16 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     sim.goldenTransitionT = Math.max(0, sim.goldenTransitionT - dt);
     for (const fx of sim.starBurstFx) fx.t += dt;
     sim.starBurstFx = sim.starBurstFx.filter((fx) => fx.t < 0.65);
-    for (const fx of sim.grassFallFx) fx.t += dt;
-    sim.grassFallFx = sim.grassFallFx.filter((fx) => fx.t < 0.8);
     for (const fx of sim.dirtFx) fx.t += dt;
     sim.dirtFx = sim.dirtFx.filter((fx) => fx.t < 0.75);
     for (const fx of sim.sinkFx) fx.t += dt;
     sim.sinkFx = sim.sinkFx.filter((fx) => fx.t < 1.1);
-    for (const o of sim.occs) { o.laughT = Math.max(0, (o.laughT ?? 0) - dt); o.crossEyeT = Math.max(0, (o.crossEyeT ?? 0) - dt); o.shakeT = Math.max(0, (o.shakeT ?? 0) - dt); o.helmetGlintT = Math.max(0, (o.helmetGlintT ?? 0) - dt); o.winkT = Math.max(0, (o.winkT ?? 0) - dt); o.dentGlintT = Math.max(0, (o.dentGlintT ?? 0) - dt); o.helmetSpinT = Math.max(0, (o.helmetSpinT ?? 0) - dt); o.dizzyT = Math.max(0, (o.dizzyT ?? 0) - dt); o.startleEyeT = Math.max(0, (o.startleEyeT ?? 0) - dt); }
-    for (const fx of sim.hammerTrailFx) fx.t += dt;
-    sim.hammerTrailFx = sim.hammerTrailFx.filter((fx) => fx.t < 0.38);
+    for (const o of sim.occs) { o.laughT = Math.max(0, (o.laughT ?? 0) - dt); o.crossEyeT = Math.max(0, (o.crossEyeT ?? 0) - dt); o.shakeT = Math.max(0, (o.shakeT ?? 0) - dt); o.helmetGlintT = Math.max(0, (o.helmetGlintT ?? 0) - dt); o.winkT = Math.max(0, (o.winkT ?? 0) - dt); o.dentGlintT = Math.max(0, (o.dentGlintT ?? 0) - dt); o.helmetSpinT = Math.max(0, (o.helmetSpinT ?? 0) - dt); o.dizzyT = Math.max(0, (o.dizzyT ?? 0) - dt); o.startleEyeT = Math.max(0, (o.startleEyeT ?? 0) - dt); o.spiralEyeT = Math.max(0, (o.spiralEyeT ?? 0) - dt); }
     for (const fx of sim.rewardBurstFx) fx.t += dt;
     sim.rewardBurstFx = sim.rewardBurstFx.filter((fx) => fx.t < 0.8);
     for (const fx of sim.goldenEndFx) fx.t += dt;
     sim.goldenEndFx = sim.goldenEndFx.filter((fx) => fx.t < 1.0);
     sim.waveWaveT = Math.max(0, sim.waveWaveT - dt);
-    // Kupu-kupu sesekali hinggap di helm Golem yang sedang muncul.
-    if (sim.butterflyT >= 0) {
-      sim.butterflyT += dt;
-      if (sim.butterflyT > 7) {
-        sim.butterflyT = -1;
-        sim.butterflyCooldown = 13 + Math.random() * 9;
-      }
-    } else {
-      sim.butterflyCooldown -= dt;
-      if (sim.butterflyCooldown <= 0) {
-        const perch = sim.occs.find(
-          (o) => (o.kind === 'golem' || o.kind === 'helmetGolem') && o.state === 'up',
-        );
-        if (perch) {
-          sim.butterflyHole = perch.hole;
-          sim.butterflyT = 0;
-        } else sim.butterflyCooldown = 1.2;
-      }
-    }
     for (const fx of sim.handprintFx) fx.t += dt;
     sim.handprintFx = sim.handprintFx.filter((fx) => fx.t < 2.4);
     for (const fx of sim.neighborVibeFx) fx.t += dt;
@@ -925,7 +891,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     for (const fx of sim.patFx) fx.t += dt;
     sim.patFx = sim.patFx.filter((fx) => fx.t < 0.95);
     sim.duaGolemCd = Math.max(0, sim.duaGolemCd - dt);
-    for (let h = 0; h < 9; h += 1) sim.goldenGlintT[h] = Math.max(0, (sim.goldenGlintT[h] ?? 0) - dt);
+    sim.combo10T = Math.max(0, sim.combo10T - dt);
     sim.powerPulseT = Math.max(0, sim.powerPulseT - dt);
     sim.idleT = sim.charging || sim.swingT >= 0 ? 0 : sim.idleT + dt;
     for (let h = 0; h < 9; h += 1) {
@@ -937,33 +903,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     const hammerK = 1 - Math.exp(-dt * 9);
     sim.hammerX += (hammerTarget[0] - sim.hammerX) * hammerK;
     sim.hammerZ += (hammerTarget[1] - sim.hammerZ) * hammerK;
-    // Jejak gerak palu: garis samar tipis tertinggal saat palu
-    // berpindah antar lubang, cepat memudar (visual saja).
-    {
-      const tdx = hammerTarget[0] - sim.hammerX;
-      const tdz = hammerTarget[1] - sim.hammerZ;
-      if (Math.hypot(tdx, tdz) > 0.4 && sim.phase - sim.lastTrailAt > 0.035) {
-        sim.lastTrailAt = sim.phase;
-        sim.hammerTrailFx.push({
-          x: sim.hammerX + 0.5,
-          z: sim.hammerZ + 0.6,
-          angle: Math.atan2(tdz, tdx),
-          t: 0,
-        });
-        if (sim.hammerTrailFx.length > 14) sim.hammerTrailFx.splice(0, sim.hammerTrailFx.length - 14);
-      }
-    }
-
-    // Palu Emas aktif: kilau emas sangat samar sebentar di tepi lubang
-    // yang dilewati palu (pantulan cahaya, visual saja).
-    if (sim.goldenT > 0) {
-      for (let h = 0; h < 9; h += 1) {
-        const [hx, hz] = HOLES[h] ?? [0, -2.5];
-        if (Math.hypot(sim.hammerX + 0.5 - hx, sim.hammerZ + 0.6 - hz) < 1.15 && (sim.goldenGlintT[h] ?? 0) <= 0) {
-          sim.goldenGlintT[h] = 0.55;
-        }
-      }
-    }
 
     // Kursor lubang: panah/WASD + penunjuk.
     const take = (codes: string[]) => {
@@ -1266,36 +1205,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
 
   return (
     <group>
-      <group scale={2.1} position={[0, 0, -5]}>
-        <CliffBackground phase={sim.phase} />
-      </group>
-      {/* Suasana arena: seberkas cahaya hangat miring di atas arena
-          dengan partikel debu beterbangan pelan di dalamnya. */}
-      <mesh position={[-0.6 + Math.sin(sim.phase * 0.045) * 1.35, 3.1, -2.5]} rotation={[0.32, 0, 0.62]}>
-        <planeGeometry args={[3.4, 9.5]} />
-        <meshBasicMaterial color="#fde68a" transparent opacity={0.09 + Math.sin(sim.phase * 0.7) * 0.02} side={2} depthWrite={false} />
-      </mesh>
-      <mesh position={[1.9 + Math.sin(sim.phase * 0.045 + 0.8) * 1.35, 3.4, -2.5]} rotation={[0.32, 0, 0.62]}>
-        <planeGeometry args={[1.5, 9.5]} />
-        <meshBasicMaterial color="#fef3c7" transparent opacity={0.06} side={2} depthWrite={false} />
-      </mesh>
-      {Array.from({ length: 26 }).map((_, i) => {
-        const seed = i * 37.7;
-        const drift = (sim.phase * 0.05 + (i % 7) / 7) % 1;
-        return (
-          <mesh
-            key={`beam-dust-${i}`}
-            position={[
-              -2.6 + ((seed * 1.3) % 5.2) + Math.sin(sim.phase * 0.5 + seed) * 0.22 + drift * 0.7,
-              0.7 + ((seed * 2.1) % 3.4) + Math.sin(sim.phase * 0.8 + seed * 2) * 0.16,
-              -5.4 + ((seed * 0.9) % 5.8),
-            ]}
-          >
-            <sphereGeometry args={[0.022 + (i % 3) * 0.01, 6, 6]} />
-            <meshBasicMaterial color="#fef3c7" transparent opacity={0.35 + 0.3 * Math.sin(sim.phase * 1.4 + seed)} depthWrite={false} />
-          </mesh>
-        );
-      })}
       {(() => {
         const cyc = (sim.phase % 34) / 34;
         const cloudX = -7.5 + cyc * 15;
@@ -1311,331 +1220,22 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           </group>
         ) : null;
       })()}
-      {/* Bayangan daun bergoyang sangat pelan di atas lantai arena */}
-      {Array.from({ length: 8 }).map((_, i) => {
-        const lx = -3.4 + (i % 4) * 2.2 + Math.sin(sim.phase * 0.16 + i * 1.7) * 0.42;
-        const lz = -5.3 + Math.floor(i / 4) * 3.1 + (i % 2) * 1.15 + Math.cos(sim.phase * 0.13 + i) * 0.3;
-        return (
-          <mesh
-            key={`leaf-shadow-${i}`}
-            position={[lx, 0.042, lz]}
-            rotation={[-Math.PI / 2, 0, i * 0.9 + Math.sin(sim.phase * 0.2 + i * 2.1) * 0.35]}
-            scale={[1.7, 0.62, 1]}
-          >
-            <circleGeometry args={[0.42 + (i % 3) * 0.1, 18]} />
-            <meshBasicMaterial color="#365314" transparent opacity={0.1 + 0.035 * Math.sin(sim.phase * 0.35 + i)} depthWrite={false} />
-          </mesh>
-        );
-      })}
-      {/* Kerikil kecil di tepi lubang tengah berkilau sesekali tertimpa cahaya */}
-      {(() => {
-        const glint = Math.pow(Math.max(0, Math.sin(sim.phase * 1.35)), 10);
-        return (
-          <group position={[0, 0, -2.5]}>
-            {[0.6, 2.2, 4.1].map((a, k) => (
-              <mesh key={`center-pebble-${k}`} position={[Math.cos(a) * 1.02, 0.07, Math.sin(a) * 1.02]} rotation={[k, a, 0]}>
-                <dodecahedronGeometry args={[0.07 + (k % 2) * 0.025, 0]} />
-                <meshStandardMaterial color="#c9bda6" roughness={0.55} emissive="#fde68a" emissiveIntensity={glint * 0.55} />
-              </mesh>
-            ))}
-            {glint > 0.12 && (
-              <mesh position={[Math.cos(0.6) * 1.02, 0.2, Math.sin(0.6) * 1.02]} rotation={[0, sim.phase * 6, 0]}>
-                <octahedronGeometry args={[0.055 * glint + 0.012, 0]} />
-                <meshBasicMaterial color="#fff7cc" transparent opacity={0.95 * glint} depthWrite={false} />
-              </mesh>
-            )}
-          </group>
-        );
-      })()}
-      {/* Tepi arena: batu-batu tanah mengelilingi formasi 3x3 (tanpa
-          cincin oval melayang yang terlihat janggal). */}
-      {Array.from({ length: 18 }).map((_, i) => {
-        const a = (i / 18) * Math.PI * 2;
-        return (
-          <mesh key={i} position={[Math.cos(a) * 4.35, 0.09, -2.5 + Math.sin(a) * 4.05]} rotation={[i * 0.7, i * 1.3, 0]} castShadow>
-            <dodecahedronGeometry args={[0.17 + (i % 3) * 0.05, 0]} />
-            <meshStandardMaterial color={i % 2 ? '#78716c' : '#8a7a68'} roughness={1} />
-          </mesh>
-        );
-      })}
-      {/* Jamur bercahaya redup di tepi arena */}
-      {([[-3.9,-5.6],[3.9,-5.4],[-4.1,-1.2],[4.1,-0.8],[-3.6,1.7],[3.7,1.8]] as Array<[number,number]>).map(([mx,mz],i)=>(
-        <group key={`mush-${i}`} position={[mx,0,mz]}>
-          <mesh position={[0,0.14,0]}><cylinderGeometry args={[0.055,0.075,0.28,8]} /><meshStandardMaterial color="#e7e5e4" roughness={1}/></mesh>
-          <mesh position={[0,0.3,0]} scale={[1,0.55,1]}><sphereGeometry args={[0.17+(i%2)*0.04,12,8]} /><meshStandardMaterial color={i%2?'#0f766e':'#7c3aed'} emissive={i%2?'#14b8a6':'#8b5cf6'} emissiveIntensity={0.35+0.18*Math.sin(sim.phase*2+i)} roughness={0.7}/></mesh>
-          <mesh position={[0.05,0.36,0.08]}><sphereGeometry args={[0.028,6,6]} /><meshBasicMaterial color="#fef9c3" transparent opacity={0.8}/></mesh>
-        </group>))}
-      {/* Jejak kerikil samar menuju lubang tengah */}
-      {Array.from({length:9}).map((_,i)=>{const zz=1.75-i*0.5; const xx=Math.sin(i*1.7)*0.28*(1-i/10); return (
-        <mesh key={`trail-${i}`} position={[xx,0.045,zz]} rotation={[i,i*1.3,0]} scale={[1,0.45,1]}>
-          <dodecahedronGeometry args={[0.065+(i%3)*0.018,0]} /><meshStandardMaterial color="#b8a88f" roughness={1}/>
-        </mesh>);})}
-      {/* Daun kering beterbangan pelan masuk arena lalu memudar */}
-      {Array.from({length:7}).map((_,i)=>{const cyc=(sim.phase*0.055+i/7)%1; const lx=-4.2+cyc*8.4; const lz=-5.2+((i*1.37)%6.4)+Math.sin(sim.phase*0.9+i*2)*0.35; const ly=0.45+Math.sin(cyc*Math.PI)*(0.9+(i%3)*0.3); return (
-        <mesh key={`leaf-${i}`} position={[lx,ly,lz]} rotation={[sim.phase*1.4+i,sim.phase*0.9+i*2,sim.phase*1.1]} scale={[1,0.25,0.6]}>
-          <sphereGeometry args={[0.13,8,6]} /><meshStandardMaterial color={i%2?'#b45309':'#a16207'} roughness={1} transparent opacity={Math.sin(cyc*Math.PI)*0.85}/>
-        </mesh>);})}
-      {/* Tunas kecil di sudut arena bergoyang pelan */}
-      {([[-4.0, 1.5], [4.0, 1.4], [-4.1, -6.0], [4.1, -6.1]] as Array<[number, number]>).map(([sx, sz], i) => (
-        <group key={`sprout-${i}`} position={[sx, 0, sz]} rotation={[0, i * 1.4, Math.sin(sim.phase * 1.3 + i * 1.9) * 0.1]}>
-          <mesh position={[0, 0.16, 0]}>
-            <cylinderGeometry args={[0.022, 0.032, 0.32, 6]} />
-            <meshStandardMaterial color="#3f6212" roughness={1} />
-          </mesh>
-          {[-1, 1].map((side) => (
-            <mesh
-              key={side}
-              position={[side * 0.11, 0.36 + Math.sin(sim.phase * 1.3 + i * 1.9 + side) * 0.015, 0]}
-              rotation={[0, 0, side * -0.65]}
-              scale={[1.5, 0.45, 0.8]}
-            >
-              <sphereGeometry args={[0.1, 10, 8]} />
-              <meshStandardMaterial color={side < 0 ? '#65a30d' : '#84cc16'} roughness={1} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-      {/* Bunga liar kecil di sudut arena bergoyang pelan tertiup angin */}
-      {([[-3.75, 1.85], [3.8, 1.7], [-3.85, -6.15], [3.85, -6.2], [-4.15, -2.4], [4.15, -2.7]] as Array<[number, number]>).map(([fx, fz], i) => (
-        <group key={`wildflower-${i}`} position={[fx, 0, fz]} rotation={[Math.sin(sim.phase * 1.15 + i * 1.8) * 0.09, i * 1.1, Math.cos(sim.phase * 0.95 + i * 2.3) * 0.11]}>
-          <mesh position={[0, 0.2, 0]}>
-            <cylinderGeometry args={[0.018, 0.028, 0.4, 6]} />
-            <meshStandardMaterial color="#3f6212" roughness={1} />
-          </mesh>
-          <mesh position={[0.09, 0.16, 0]} rotation={[0, 0, -0.7]} scale={[1.4, 0.4, 0.7]}>
-            <sphereGeometry args={[0.075, 8, 6]} />
-            <meshStandardMaterial color="#65a30d" roughness={1} />
-          </mesh>
-          {[0, 1, 2, 3, 4].map((k) => {
-            const a = (k / 5) * Math.PI * 2 + i;
-            return (
-              <mesh key={k} position={[Math.cos(a) * 0.085, 0.43, Math.sin(a) * 0.085]} scale={[1, 0.42, 1]}>
-                <sphereGeometry args={[0.062, 8, 6]} />
-                <meshStandardMaterial color={i % 3 === 0 ? '#f9a8d4' : i % 3 === 1 ? '#fde047' : '#f5f5f4'} roughness={0.8} />
-              </mesh>
-            );
-          })}
-          <mesh position={[0, 0.46, 0]}>
-            <sphereGeometry args={[0.045, 8, 6]} />
-            <meshStandardMaterial color="#f59e0b" roughness={0.8} />
-          </mesh>
-        </group>
-      ))}
-      {/* Pola bayangan daun dari sinar matahari di lantai bergeser sangat pelan */}
-      {Array.from({ length: 10 }).map((_, i) => {
-        const driftX = Math.sin(sim.phase * 0.035 + i * 0.4) * 0.85;
-        const driftZ = Math.cos(sim.phase * 0.028 + i * 0.3) * 0.45;
-        return (
-          <mesh
-            key={`leaf-dapple-${i}`}
-            position={[-3.1 + (i % 5) * 1.55 + driftX, 0.038, -5.6 + Math.floor(i / 5) * 3.4 + (i % 2) * 0.8 + driftZ]}
-            rotation={[-Math.PI / 2, 0, i * 0.75 + sim.phase * 0.012]}
-            scale={[1.55, 0.55, 1]}
-          >
-            <circleGeometry args={[0.3 + (i % 3) * 0.07, 16]} />
-            <meshBasicMaterial color="#365314" transparent opacity={0.075 + 0.02 * Math.sin(sim.phase * 0.22 + i * 1.6)} depthWrite={false} />
-          </mesh>
-        );
-      })}
-      {/* Semut kecil sesekali melintas di tepi arena, hilang di balik kerikil */}
-      {(() => {
-        const cyc = sim.phase % 23;
-        if (cyc > 9) return null;
-        const p01 = cyc / 9;
-        const ax = -4.3 + p01 * 8.6;
-        const az = 2.05 + Math.sin(p01 * Math.PI * 5) * 0.08;
-        const wiggle = Math.sin(sim.phase * 26) * 0.05;
-        return (
-          <group>
-            <mesh position={[1.25, 0.13, 2.22]} rotation={[0.6, 1.2, 0]}>
-              <dodecahedronGeometry args={[0.24, 0]} />
-              <meshStandardMaterial color="#8a7a68" roughness={1} />
-            </mesh>
-            <group position={[ax, 0.09, az]} rotation={[0, Math.PI / 2 + Math.cos(p01 * Math.PI * 5) * 0.12, 0]}>
-              {[0.11, 0, -0.12].map((oz, k) => (
-                <mesh key={k} position={[0, 0.015 + (k === 1 ? 0.01 : 0), oz]} scale={[0.85, 0.75, 1.15]}>
-                  <sphereGeometry args={[k === 2 ? 0.065 : 0.048, 8, 8]} />
-                  <meshStandardMaterial color="#451a03" roughness={0.9} />
-                </mesh>
-              ))}
-              {[-1, 1].map((side) =>
-                [0.07, 0, -0.07].map((oz, k) => (
-                  <mesh
-                    key={`${side}-${k}`}
-                    position={[side * 0.07, -0.03, oz]}
-                    rotation={[0, 0, side * (0.9 + wiggle * (k % 2 ? 1 : -1))]}
-                  >
-                    <capsuleGeometry args={[0.008, 0.09, 2, 5]} />
-                    <meshStandardMaterial color="#292524" roughness={1} />
-                  </mesh>
-                )),
-              )}
-              {[-1, 1].map((side) => (
-                <mesh key={`ant-${side}`} position={[side * 0.035, 0.07, 0.17]} rotation={[0.8, 0, side * -0.5]}>
-                  <capsuleGeometry args={[0.006, 0.08, 2, 5]} />
-                  <meshStandardMaterial color="#292524" roughness={1} />
-                </mesh>
-              ))}
-            </group>
-          </group>
-        );
-      })()}
-      {/* Kupu-kupu kecil sesekali hinggap di tepi lubang yang lama tidak dipakai */}
-      {(() => {
-        const cyc = sim.phase % 27;
-        if (cyc > 8) return null;
-        let idleHole = -1;
-        let idleBest = 5;
-        for (let h = 0; h < 9; h += 1) {
-          if (!occByHole.has(h) && sim.peekHole !== h && (sim.holeIdle[h] ?? 0) > idleBest) {
-            idleBest = sim.holeIdle[h] ?? 0;
-            idleHole = h;
-          }
-        }
-        if (idleHole < 0) return null;
-        const [hx, hz] = HOLES[idleHole] ?? [0, -2.5];
-        const perch: [number, number, number] = [hx + 0.82, 0.34, hz + 0.5];
-        const from: [number, number, number] = [hx - 3.4, 1.7, hz + 2.2];
-        const ease = (v: number) => v * v * (3 - 2 * v);
-        let pos: [number, number, number];
-        let flying = true;
-        if (cyc < 2.2) {
-          const k = ease(cyc / 2.2);
-          pos = [
-            from[0] + (perch[0] - from[0]) * k,
-            from[1] + (perch[1] - from[1]) * k + Math.sin(k * Math.PI) * 0.35,
-            from[2] + (perch[2] - from[2]) * k,
-          ];
-        } else if (cyc < 5.4) {
-          flying = false;
-          pos = [perch[0], perch[1] + Math.sin(sim.phase * 2.2) * 0.012, perch[2]];
-        } else {
-          const k = ease(Math.min(1, (cyc - 5.4) / 2.6));
-          pos = [
-            perch[0] + (hx + 3.6 - perch[0]) * k,
-            perch[1] + (1.9 - perch[1]) * k + Math.sin(k * Math.PI) * 0.4,
-            perch[2] + (hz - 1.6 - perch[2]) * k,
-          ];
-        }
-        const flap = flying
-          ? Math.sin(sim.phase * 20) * 0.95
-          : 0.25 + Math.sin(sim.phase * 2.4) * 0.3;
-        return (
-          <group position={pos} rotation={[0, flying ? 0.7 : 2.4, 0]}>
-            <mesh rotation={[Math.PI / 2, 0, 0]}>
-              <capsuleGeometry args={[0.022, 0.13, 3, 6]} />
-              <meshStandardMaterial color="#292524" roughness={0.9} />
-            </mesh>
-            {[-1, 1].map((side) => (
-              <group key={side} rotation={[0, 0, side * flap]}>
-                <mesh position={[side * 0.13, 0.02, 0.03]} scale={[1.35, 0.16, 0.95]}>
-                  <sphereGeometry args={[0.11, 10, 8]} />
-                  <meshStandardMaterial color="#f97316" emissive="#9a3412" emissiveIntensity={0.35} roughness={0.7} />
-                </mesh>
-                <mesh position={[side * 0.1, 0.015, -0.1]} scale={[1.05, 0.16, 0.8]}>
-                  <sphereGeometry args={[0.085, 10, 8]} />
-                  <meshStandardMaterial color="#c084fc" emissive="#6b21a8" emissiveIntensity={0.3} roughness={0.7} />
-                </mesh>
-              </group>
-            ))}
-          </group>
-        );
-      })()}
-      {/* Sebaris semut kecil sesekali melintas di tepi depan arena */}
-      {(() => {
-        const cyc = sim.phase % 29;
-        if (cyc > 11) return null;
-        const p01 = cyc / 11;
-        return (
-          <group>
-            {[0, 1, 2, 3, 4, 5].map((k) => {
-              const back = k * 0.34;
-              const ax = 4.4 - p01 * 8.8 + back;
-              const az = 1.98 + Math.sin(p01 * Math.PI * 6 - k * 0.55) * 0.07;
-              if (ax > 4.5 || ax < -4.5) return null;
-              const wig = Math.sin(sim.phase * 24 + k * 1.7) * 0.05;
-              return (
-                <group key={`ant-line-${k}`} position={[ax, 0.085, az]} rotation={[0, -Math.PI / 2 + wig, 0]}>
-                  {[0.09, 0, -0.1].map((oz, j) => (
-                    <mesh key={j} position={[0, 0.012, oz]} scale={[0.85, 0.75, 1.15]}>
-                      <sphereGeometry args={[j === 2 ? 0.055 : 0.04, 8, 8]} />
-                      <meshStandardMaterial color="#451a03" roughness={0.9} />
-                    </mesh>
-                  ))}
-                  {[-1, 1].map((side) =>
-                    [0.05, -0.04].map((oz, j) => (
-                      <mesh key={`${side}-${j}`} position={[side * 0.055, -0.025, oz]} rotation={[0, 0, side * (0.9 + wig * (j ? -1 : 1))]}>
-                        <capsuleGeometry args={[0.006, 0.07, 2, 5]} />
-                        <meshStandardMaterial color="#292524" roughness={1} />
-                      </mesh>
-                    )),
-                  )}
-                </group>
-              );
-            })}
-          </group>
-        );
-      })()}
-      {/* Kupu-kupu kecil sesekali hinggap sebentar di helm Golem yang
-          sedang muncul, lalu terbang pergi */}
-      {sim.butterflyT >= 0 && (() => {
-        const [hx, hz] = HOLES[sim.butterflyHole] ?? [0, -2.5];
-        const occ = occByHole.get(sim.butterflyHole);
-        const perchY = occ && occ.state !== 'anticipate' ? 0.75 + occ.emerge * 1.72 : 0.5;
-        const perch: [number, number, number] = [hx + 0.24, perchY, hz + 0.16];
-        const from: [number, number, number] = [hx - 3.3, 2.9, hz + 1.9];
-        const to: [number, number, number] = [hx + 3.5, 3.1, hz - 1.3];
-        const ease = (v: number) => v * v * (3 - 2 * v);
-        const bt = sim.butterflyT;
-        let pos: [number, number, number];
-        let flying = true;
-        if (bt < 2.3) {
-          const k = ease(Math.min(1, bt / 2.3));
-          pos = [
-            from[0] + (perch[0] - from[0]) * k,
-            from[1] + (perch[1] - from[1]) * k + Math.sin(k * Math.PI) * 0.3,
-            from[2] + (perch[2] - from[2]) * k,
-          ];
-        } else if (bt < 4.4) {
-          flying = false;
-          pos = [perch[0], perch[1] + Math.sin(sim.phase * 2.4) * 0.012, perch[2]];
-        } else {
-          const k = ease(Math.min(1, (bt - 4.4) / 2.6));
-          pos = [
-            perch[0] + (to[0] - perch[0]) * k,
-            perch[1] + (to[1] - perch[1]) * k + Math.sin(k * Math.PI) * 0.35,
-            perch[2] + (to[2] - perch[2]) * k,
-          ];
-        }
-        const flap = flying ? Math.sin(sim.phase * 20) * 0.95 : 0.3 + Math.sin(sim.phase * 2.6) * 0.3;
-        return (
-          <group position={pos} rotation={[0, flying ? 0.8 : 2.2, 0]}>
-            <mesh rotation={[Math.PI / 2, 0, 0]}>
-              <capsuleGeometry args={[0.02, 0.12, 3, 6]} />
-              <meshStandardMaterial color="#292524" roughness={0.9} />
-            </mesh>
-            {[-1, 1].map((side) => (
-              <group key={side} rotation={[0, 0, side * flap]}>
-                <mesh position={[side * 0.12, 0.02, 0.03]} scale={[1.35, 0.16, 0.95]}>
-                  <sphereGeometry args={[0.1, 10, 8]} />
-                  <meshStandardMaterial color="#38bdf8" emissive="#0369a1" emissiveIntensity={0.35} roughness={0.7} />
-                </mesh>
-                <mesh position={[side * 0.09, 0.015, -0.09]} scale={[1.05, 0.16, 0.8]}>
-                  <sphereGeometry args={[0.075, 10, 8]} />
-                  <meshStandardMaterial color="#facc15" emissive="#a16207" emissiveIntensity={0.3} roughness={0.7} />
-                </mesh>
-              </group>
-            ))}
-          </group>
-        );
-      })()}
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
       {HOLES.map(([x, z], i) => (
         <group key={i} position={[x, 0, z]}>
-          {/* Bayangan lembut di bawah tepi lubang */}
-          <mesh position={[0.08, 0.03, 0.1]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.25, 1]}>
-            <circleGeometry args={[0.95, 24]} />
-            <meshBasicMaterial color="#44403c" transparent opacity={0.22} depthWrite={false} />
-          </mesh>
+          
           {/* Lubang tengah sering dipakai: gradasi gelap makin dalam */}
           {i === 4 && sim.centerDepth01 > 0.02 &&
             [0.62, 0.46, 0.3].map((r, k) => (
@@ -1715,20 +1315,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
               </group>
             );
           })()}
-          {/* Kerikil kecil + rumpun lumut di sekitar lubang */}
-          {[0.9, 2.6, 4.4].map((a, k) => (
-            <mesh key={k} position={[Math.cos(a + i) * 1.05, 0.06, Math.sin(a + i) * 1.05]} rotation={[k, a, 0]}>
-              <dodecahedronGeometry args={[0.07 + (k % 2) * 0.03, 0]} />
-              <meshStandardMaterial color="#a8a29e" roughness={1} />
-            </mesh>
-          ))}
-          {i % 2 === 0 &&
-            [1.8, 5.1].map((a, k) => (
-              <mesh key={`moss-${k}`} position={[Math.cos(a + i * 0.7) * 0.92, 0.05, Math.sin(a + i * 0.7) * 0.92]} scale={[1, 0.35, 1]}>
-                <sphereGeometry args={[0.16, 10, 8]} />
-                <meshStandardMaterial color="#4d7c0f" roughness={1} />
-              </mesh>
-            ))}
+          
           {/* Mata mengintip dari kegelapan sebelum kepala menyembul */}
           {occByHole.get(i)?.state === 'anticipate' &&
             (occByHole.get(i)?.t ?? 0) > 0.14 &&
@@ -1743,66 +1330,38 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 />
               </mesh>
             ))}
-          {occByHole.get(i)?.state === 'rising' && [0.4,1.5,2.6,3.8,4.9,5.9].map((a,k)=>{
-            const e=occByHole.get(i)?.emerge ?? 0; const bend=Math.sin(Math.min(1,e)*Math.PI);
-            return (<mesh key={`bend-${k}`} position={[Math.cos(a+i)*0.8,0.16,Math.sin(a+i)*0.8]} rotation={[Math.sin(a+i)*bend*0.85,0,-Math.cos(a+i)*bend*0.85]}>
-              <coneGeometry args={[0.035,0.34,5]} /><meshStandardMaterial color={k%2?'#65a30d':'#3f6212'} roughness={1}/></mesh>);})}
-          {/* Lubang lama tidak dipakai: rumput tumbuh lebih tinggi di
-              tepinya dan bergoyang pelan tertiup angin. */}
-          {grassAmount(i) > 0.03 &&
-            [0.3, 1.4, 2.5, 3.7, 4.8, 5.9].map((a, k) => {
-              const amt = grassAmount(i);
-              return (
-                <group
-                  key={`grown-${k}`}
-                  position={[Math.cos(a + i * 0.6) * 0.78, 0.12, Math.sin(a + i * 0.6) * 0.78]}
-                  rotation={[0, 0, Math.sin(sim.phase * 1.7 + k * 1.3 + i) * 0.13 * amt]}
-                  scale={[1, amt, 1]}
-                >
-                  {[-0.2, 0, 0.2].map((tilt, j) => (
-                    <mesh key={j} position={[tilt * 0.16, 0.17, 0]} rotation={[0, 0, tilt]}>
-                      <coneGeometry args={[0.035, 0.38 + ((k + j) % 3) * 0.09, 5]} />
-                      <meshStandardMaterial color={j === 1 ? '#3f6212' : '#65a30d'} roughness={1} />
-                    </mesh>
-                  ))}
-                </group>
-              );
-            })}
         </group>
       ))}
+      {/* Bangun sesi: sebelum Golem pertama menyembul, kesembilan lubang
+          "bangun" berurutan spiral dari lubang tengah, tiap lubang
+          berdenyut sekali di tepinya (visual saja, timing
+          gelombang/kemunculan tetap). */}
+      {sim.t < 1.05 &&
+        [4, 1, 2, 5, 8, 7, 6, 3, 0].map((h, order) => {
+          const local = (sim.t - order * 0.045) / 0.42;
+          if (local < 0 || local > 1) return null;
+          const [hx, hz] = HOLES[h] ?? [0, -2.5];
+          const puff = Math.sin(local * Math.PI);
+          return (
+            <group key={`wake-${h}`} position={[hx, 0, hz]}>
+              <mesh position={[0, 0.12 + local * 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.24 + local * 0.42, 0.34 + local * 0.5, 24]} />
+                <meshBasicMaterial color="#d6d3d1" transparent opacity={0.5 * puff} side={2} depthWrite={false} />
+              </mesh>
+            </group>
+          );
+        })}
       {/* Lubang lama tidak dipakai: tangan batu kecil sesekali menggaruk
-          tepi lubang + sarang laba-laba kecil di sudutnya; keduanya hilang
-          begitu penghuni muncul dari lubang itu. */}
+          tepi lubang; hilang begitu penghuni muncul dari lubang itu. */}
       {HOLES.map(([x, z], i) => {
         const idle = sim.holeIdle[i] ?? 0;
         const occupied = occByHole.has(i) || sim.peekHole === i;
         if (occupied || idle < 6.5) return null;
-        const web01 = Math.min(1, (idle - 8.5) / 4);
         const scratchCyc = (sim.phase * 0.11 + i * 0.37) % 1;
         const scratch01 = scratchCyc < 0.16 ? Math.sin((scratchCyc / 0.16) * Math.PI) : 0;
         const rimA = 0.8 + i * 1.15;
         return (
           <group key={`idle-hole-${i}`} position={[x, 0, z]}>
-            {web01 > 0.03 && (
-              <group
-                position={[Math.cos(rimA + 2.4) * 0.66, 0.14, Math.sin(rimA + 2.4) * 0.66]}
-                rotation={[-Math.PI / 2 + 0.5, 0, -rimA]}
-                scale={web01}
-              >
-                {[0, 0.7, 1.4, 2.1].map((a, k) => (
-                  <mesh key={`web-ray-${k}`} position={[Math.cos(a) * 0.15, Math.sin(a) * 0.15, 0]} rotation={[0, 0, a]}>
-                    <planeGeometry args={[0.34, 0.012]} />
-                    <meshBasicMaterial color="#f5f5f4" transparent opacity={0.55} side={2} depthWrite={false} />
-                  </mesh>
-                ))}
-                {[0.11, 0.2, 0.29].map((r, k) => (
-                  <mesh key={`web-arc-${k}`} rotation={[0, 0, 0.15]}>
-                    <torusGeometry args={[r, 0.006, 4, 18, 2.1]} />
-                    <meshBasicMaterial color="#f5f5f4" transparent opacity={0.5} depthWrite={false} />
-                  </mesh>
-                ))}
-              </group>
-            )}
             {scratch01 > 0.04 && (
               <group
                 position={[
@@ -1833,11 +1392,16 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
         // detik sebelum kepala menyembul (timing kemunculan tetap sama).
         const tele = occByHole.get(i)?.state === 'anticipate' ? Math.min(1, (occByHole.get(i)?.t ?? 0) / 0.45) : 0;
         const jitter = tele > 0.35 ? (tele - 0.35) * 0.05 : 0;
+        // Telegraf napas lubang: lubang tujuan mengembang-mengecil sangat
+        // halus sekali seperti bernapas sepersekian detik sebelum kepala
+        // menyembul (timing kemunculan tetap).
+        const breath01 = tele > 0.35 ? Math.sin(((tele - 0.35) / 0.65) * Math.PI * 2) : 0;
+        const holeScale = 1.2 * (1 + breath01 * 0.028);
         return (
         <group
           key={`hole-${i}`}
           position={[x + Math.sin(sim.phase * 55 + i * 3) * jitter, 0, z + Math.cos(sim.phase * 47 + i) * jitter]}
-          scale={1.2}
+          scale={holeScale}
         >
           {/* 1-2 kerikil kecil melompat dari tepi lubang sesaat sebelum muncul */}
           {tele > 0.45 &&
@@ -2014,40 +1578,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           </group>
         );
       })}
-      {/* Palu Emas aktif: lubang yang dilewati palu berkilau emas sangat samar */}
-      {sim.goldenT > 0 &&
-        HOLES.map(([hx, hz], h) => {
-          const dist = Math.hypot(sim.hammerX + 0.5 - hx, sim.hammerZ + 0.6 - hz);
-          const glow = Math.max(0, 1 - dist / 2.6);
-          if (glow <= 0.04) return null;
-          return (
-            <mesh key={`golden-pass-${h}`} position={[hx, 0.13, hz]} rotation={[-Math.PI / 2, 0, 0]}>
-              <ringGeometry args={[0.7, 0.9, 32]} />
-              <meshBasicMaterial color="#facc15" transparent opacity={0.3 * glow * glow} side={2} depthWrite={false} />
-            </mesh>
-          );
-        })}
-      {/* Palu Emas memantulkan cahaya: kilau emas sangat samar sebentar
-          di tepi lubang yang baru dilewati palu emas */}
-      {HOLES.map(([hx, hz], h) => {
-        const glintT = sim.goldenGlintT[h] ?? 0;
-        if (glintT <= 0) return null;
-        const g01 = Math.sin(Math.min(1, 1 - glintT / 0.55) * Math.PI);
-        if (g01 <= 0.03) return null;
-        const a = h * 1.35 + 0.6;
-        return (
-          <group key={`golden-glint-${h}`} position={[hx, 0, hz]}>
-            <mesh position={[0, 0.15, 0]} rotation={[-Math.PI / 2, 0, a]}>
-              <ringGeometry args={[0.74, 0.86, 32, 1, 0, Math.PI * 0.85]} />
-              <meshBasicMaterial color="#fde68a" transparent opacity={0.5 * g01} side={2} depthWrite={false} />
-            </mesh>
-            <mesh position={[Math.cos(a) * 0.8, 0.3 + g01 * 0.12, Math.sin(a) * 0.8]} rotation={[0, sim.phase * 10 + h, 0]} scale={[1, 1, 0.4]}>
-              <octahedronGeometry args={[0.075 * g01 + 0.012, 0]} />
-              <meshBasicMaterial color="#fff7cc" transparent opacity={0.9 * g01} depthWrite={false} />
-            </mesh>
-          </group>
-        );
-      })}
       {/* Cincin kursor target; membesar & menghijau saat Charged Bonk penuh */}
       <mesh position={[cursorPos[0], 0.06, cursorPos[1]]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry
@@ -2071,62 +1601,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
         const pulse = 0.5 + 0.5 * Math.sin(sim.phase * 6);
         return (
           <group key={`${occ.hole}-${occ.kind}`}>
-            {/* Tangan batu kecil muncul lebih dulu menggenggam tepi
-                lubang sebelum kepala naik, tetap menggenggam selama
-                kepala tampil, lalu menarik kembali saat tenggelam. */}
-            {isHead &&
-              (() => {
-                const hand01 =
-                  occ.state === 'anticipate'
-                    ? Math.min(1, occ.t / 0.3)
-                    : occ.state === 'falling'
-                      ? Math.max(0, Math.min(1, occ.emerge * 1.6))
-                      : 1;
-                if (hand01 <= 0.02) return null;
-                return (
-                  <group position={[occHolePos[0], 0, occHolePos[1]]}>
-                    {[-1, 1].map((side) => (
-                      <group
-                        key={side}
-                        position={[
-                          side * (0.78 - hand01 * 0.14),
-                          -0.12 + hand01 * 0.3,
-                          0.42,
-                        ]}
-                        rotation={[0.25 * hand01, side * -0.35, side * 0.2 * hand01]}
-                        scale={0.55 + hand01 * 0.45}
-                      >
-                        {/* Punggung tangan batu */}
-                        <mesh castShadow scale={[1, 0.72, 1.15]}>
-                          <dodecahedronGeometry args={[0.17, 0]} />
-                          <meshStandardMaterial color="#78716c" roughness={1} />
-                        </mesh>
-                        {/* Jari menggenggam tepi lubang ke arah dalam */}
-                        {[-0.11, 0, 0.11].map((fx, fi) => (
-                          <mesh
-                            key={fi}
-                            position={[side * -0.13, 0.05 - Math.abs(fx) * 0.25, fx * 1.4]}
-                            rotation={[0, 0, side * (0.9 + hand01 * 0.55)]}
-                            castShadow
-                          >
-                            <capsuleGeometry args={[0.038, 0.13, 3, 8]} />
-                            <meshStandardMaterial color="#8a7a68" roughness={1} />
-                          </mesh>
-                        ))}
-                        {/* Ibu jari di sisi luar */}
-                        <mesh
-                          position={[side * 0.1, 0.02, 0.14]}
-                          rotation={[0.7, 0, side * -0.5]}
-                          castShadow
-                        >
-                          <capsuleGeometry args={[0.04, 0.1, 3, 8]} />
-                          <meshStandardMaterial color="#8a7a68" roughness={1} />
-                        </mesh>
-                      </group>
-                    ))}
-                  </group>
-                );
-              })()}
+            
             {/* Cincin sorot berdenyut di lubang kepala aktif: pemain
                 langsung tahu lubang mana yang harus diketuk. */}
             {isHead && occ.state !== 'falling' && occ.state !== 'anticipate' && (
@@ -2203,8 +1678,19 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                       const dzH = sim.hammerZ + 0.6 - occHolePos[1];
                       const distH = Math.hypot(dxH, dzH);
                       const startle = Math.max(0, Math.min(1, (2.1 - distH) / 1.5));
-                      const lookX = Math.max(-0.065, Math.min(0.065, dxH * 0.035));
-                      const lookY = Math.max(-0.045, Math.min(0.045, -dzH * 0.02));
+                      let lookX = Math.max(-0.065, Math.min(0.065, dxH * 0.035));
+                      let lookY = Math.max(-0.045, Math.min(0.045, -dzH * 0.02));
+                      // Bintang Power-Up ada: mata Golem yang sedang muncul
+                      // melirik sebentar ke arah bintang lalu kembali.
+                      const starOcc = sim.occs.find((o) => o.kind === 'powerup' && o.state !== 'falling');
+                      if (starOcc && starOcc.hole !== occ.hole) {
+                        const glance01 = Math.sin(Math.min(1, Math.max(0, (sim.phase % 3.4) / 1.1)) * Math.PI);
+                        const [stX, stZ] = HOLES[starOcc.hole] ?? occHolePos;
+                        const toStarX = Math.max(-0.07, Math.min(0.07, (stX - occHolePos[0]) * 0.04));
+                        const toStarY = Math.max(-0.04, Math.min(0.05, (occHolePos[1] - stZ) * 0.018 + 0.03));
+                        lookX = lookX * (1 - glance01) + toStarX * glance01;
+                        lookY = lookY * (1 - glance01) + toStarY * glance01;
+                      }
                       // Kena pukul: mata membesar sesaat seperti kaget lalu normal
                       const bonkStartle =
                         (occ.startleEyeT ?? 0) > 0
@@ -2244,23 +1730,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                         </group>
                       );
                     })()}
-                    {/* Nyawa rendah: sesekali menguap lebar sebelum tenggelam */}
-                    {hpFrac < 0.35 && occ.state === 'up' && occ.dur - occ.t < 0.6 && (occ.hole + Math.floor(occ.spawnT)) % 2 === 0 && (() => {
-                      const yawn01 = Math.sin(Math.min(1, Math.max(0, (0.6 - (occ.dur - occ.t)) / 0.6)) * Math.PI);
-                      if (yawn01 <= 0.04) return null;
-                      return (
-                        <group position={[0, 1.66, 0.4]}>
-                          <mesh scale={[0.85, 0.35 + yawn01 * 1.15, 0.35]}>
-                            <sphereGeometry args={[0.16, 14, 10]} />
-                            <meshBasicMaterial color="#292524" />
-                          </mesh>
-                          <mesh position={[0, -0.05 - yawn01 * 0.05, 0.035]} scale={[1, 0.5, 0.4]}>
-                            <sphereGeometry args={[0.09, 12, 8]} />
-                            <meshBasicMaterial color="#f472b6" transparent opacity={0.9 * yawn01} depthWrite={false} />
-                          </mesh>
-                        </group>
-                      );
-                    })()}
+                    
                     {/* Kena Palu Emas: kilau emas singkat di helm/kepala */}
                     {(occ.helmetGlintT ?? 0) > 0 && (() => {
                       const g01 = Math.min(1, (occ.helmetGlintT ?? 0) / 0.75);
@@ -2279,42 +1749,8 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                         </group>
                       );
                     })()}
-                    {/* Napas: dada naik-turun sangat pelan; tersentak sekali saat kena pukul */}
-                    {(() => {
-                      const breath = Math.sin(sim.phase * 1.55 + occ.hole * 1.3);
-                      const jerk = occ.bonked ? Math.sin(Math.min(1, 1 - occ.emerge) * Math.PI) : 0;
-                      return (
-                        <mesh
-                          position={[0, 1.12 + breath * 0.022 + jerk * 0.07, 0.4]}
-                          scale={[1 + breath * 0.035 - jerk * 0.1, 1 + breath * 0.05 + jerk * 0.16, 0.55]}
-                        >
-                          <sphereGeometry args={[0.34, 14, 10]} />
-                          <meshStandardMaterial color="#8a7a68" roughness={1} />
-                        </mesh>
-                      );
-                    })()}
-                    {/* Kilau helm sesaat begitu kepala menyembul, lalu meredup */}
-                    {(() => {
-                      const glint =
-                        occ.state === 'rising'
-                          ? Math.sin(Math.min(1, occ.emerge) * Math.PI)
-                          : occ.state === 'up' && occ.t < 0.4
-                            ? 1 - occ.t / 0.4
-                            : 0;
-                      if (glint <= 0.03) return null;
-                      return (
-                        <group>
-                          <mesh position={[-0.1, 2.06, 0.22]} scale={[1.15, 0.42, 0.8]} rotation={[0.35, 0, -0.25]}>
-                            <sphereGeometry args={[0.34, 16, 10]} />
-                            <meshBasicMaterial color="#fef9c3" transparent opacity={0.5 * glint} depthWrite={false} />
-                          </mesh>
-                          <mesh position={[0.24, 2.22, 0.4]} rotation={[0, sim.phase * 10, 0]}>
-                            <octahedronGeometry args={[0.07 * glint + 0.015, 0]} />
-                            <meshBasicMaterial color="#fff7cc" transparent opacity={0.95 * glint} depthWrite={false} />
-                          </mesh>
-                        </group>
-                      );
-                    })()}
+                    
+                    
                     {/* Dent helm tingkat sesi: makin banyak seiring pukulan kena,
                         bertahan antar kemunculan sampai Golem kalah */}
                     {/* Pukulan keras: helm (dent-nya) berputar sedikit lalu lurus lagi */}
@@ -2397,47 +1833,9 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                         </group>
                       );
                     })()}
-                    {/* Pemain memukul lubang kosong: satu mata tertutup
-                        sebentar seperti mengintip */}
-                    {(occ.winkT ?? 0) > 0 && occ.state !== 'falling' && (() => {
-                      const wink01 = Math.sin(Math.min(1, 1 - (occ.winkT ?? 0) / 0.75) * Math.PI);
-                      if (wink01 <= 0.04) return null;
-                      return (
-                        <mesh position={[0.16, 1.9, 0.47]} scale={[1, wink01, 1]} rotation={[0, 0, -0.12]}>
-                          <boxGeometry args={[0.19, 0.15, 0.04]} />
-                          <meshStandardMaterial color="#57534e" roughness={1} />
-                        </mesh>
-                      );
-                    })()}
-                    {/* Dent helm terbaru berkilau singkat terkena cahaya
-                        sesudah pukulan kena */}
-                    {(occ.dentGlintT ?? 0) > 0 && sim.helmetDents > 0 && (() => {
-                      const g01 = Math.min(1, (occ.dentGlintT ?? 0) / 0.65);
-                      const di = Math.min(12, sim.helmetDents) - 1;
-                      const a = di * 2.4;
-                      return (
-                        <mesh
-                          position={[Math.cos(a) * 0.3, 2.1 - (di % 3) * 0.13, 0.42 + Math.sin(a) * 0.1]}
-                          rotation={[0, sim.phase * 12, 0]}
-                        >
-                          <octahedronGeometry args={[0.075 * Math.sin(g01 * Math.PI) + 0.012, 0]} />
-                          <meshBasicMaterial color="#fff7cc" transparent opacity={0.95 * Math.sin(g01 * Math.PI)} depthWrite={false} />
-                        </mesh>
-                      );
-                    })()}
-                    {/* Diam di lubang: mengedip bergantian kiri-kanan */}
-                    {occ.state === 'up' && (() => {
-                      const cyc = (sim.phase * 0.5 + occ.hole * 0.37) % 1;
-                      const side = cyc < 0.07 ? -1 : cyc > 0.5 && cyc < 0.57 ? 1 : 0;
-                      if (side === 0) return null;
-                      const k = side < 0 ? cyc / 0.07 : (cyc - 0.5) / 0.07;
-                      return (
-                        <mesh position={[side * 0.16, 1.9, 0.47]} scale={[1, Math.sin(k * Math.PI), 1]} rotation={[0, 0, side * -0.1]}>
-                          <boxGeometry args={[0.18, 0.15, 0.04]} />
-                          <meshStandardMaterial color="#57534e" roughness={1} />
-                        </mesh>
-                      );
-                    })()}
+                    
+                    
+                    
                     {/* Diam di lubang: sesekali meniup debu dari tangan batu kecilnya */}
                     {occ.state === 'up' && occ.hole !== 4 && !occ.rubHead &&
                       (occ.hole + Math.floor(occ.spawnT)) % 3 === 0 &&
@@ -2473,36 +1871,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                           </group>
                         );
                       })()}
-                    {/* Diam di lubang: sesekali menggaruk dagu dengan tangan batu kecil */}
-                    {occ.state === 'up' && occ.hole !== 4 && !occ.rubHead &&
-                      (occ.hole + Math.floor(occ.spawnT)) % 3 === 1 &&
-                      occ.t > 0.62 && occ.t < 1.42 && (() => {
-                        const scratch01 = Math.sin(((occ.t - 0.62) / 0.8) * Math.PI);
-                        if (scratch01 <= 0.04) return null;
-                        const rub = Math.sin(sim.phase * 15) * 0.07 * scratch01;
-                        return (
-                          <group
-                            position={[-0.14 + rub, 1.52 + Math.abs(Math.cos(sim.phase * 15)) * 0.035 * scratch01, 0.5]}
-                            rotation={[0.35, 0, 0.45 + Math.sin(sim.phase * 15) * 0.22 * scratch01]}
-                            scale={0.4 + scratch01 * 0.6}
-                          >
-                            <mesh position={[-0.2, -0.2, -0.04]} rotation={[0, 0, 0.75]} castShadow>
-                              <capsuleGeometry args={[0.052, 0.24, 3, 8]} />
-                              <meshStandardMaterial color="#78716c" roughness={1} />
-                            </mesh>
-                            <mesh scale={[1, 0.72, 1.15]} castShadow>
-                              <dodecahedronGeometry args={[0.14, 0]} />
-                              <meshStandardMaterial color="#8a7a68" roughness={1} />
-                            </mesh>
-                            {[-0.08, 0, 0.08].map((fx, fi) => (
-                              <mesh key={fi} position={[fx + 0.05, 0.1, fx * 1.25]} rotation={[0, 0, -0.55 + Math.sin(sim.phase * 15 + fi) * 0.25]} castShadow>
-                                <capsuleGeometry args={[0.03, 0.09, 3, 8]} />
-                                <meshStandardMaterial color="#8a7a68" roughness={1} />
-                              </mesh>
-                            ))}
-                          </group>
-                        );
-                      })()}
+                    
                     {/* Nyawa rendah: sesekali bersin kecil, debu keluar dari hidung */}
                     {hpFrac < 0.35 && occ.state === 'up' && occ.dur - occ.t < 0.55 &&
                       (occ.hole + Math.floor(occ.spawnT)) % 2 === 1 && (() => {
@@ -2535,49 +1904,8 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                           </group>
                         );
                       })()}
-                    {/* Nyawa rendah: kilau oranye menetes seperti lava kecil
-                        dari retakan helm ke tepi lubang lalu padam */}
-                    {(hpFrac < 0.35 || crackStage >= 2) && occ.state !== 'falling' && (() => {
-                      const cyc = (sim.phase * 0.42 + occ.hole * 0.29) % 1;
-                      const dropY = 2.02 - cyc * cyc * 1.78;
-                      return (
-                        <group>
-                          {cyc < 0.92 && (
-                            <mesh position={[0.23, dropY, 0.42 + cyc * 0.2]} scale={[0.75, 1.5, 0.75]}>
-                              <sphereGeometry args={[0.04, 10, 8]} />
-                              <meshBasicMaterial color="#fb923c" transparent opacity={0.95 * occ.emerge} depthWrite={false} />
-                            </mesh>
-                          )}
-                          {cyc >= 0.82 && (
-                            <mesh position={[0.23, 0.16, 0.64]} rotation={[-Math.PI / 2, 0, 0]}>
-                              <circleGeometry args={[0.09 + (cyc - 0.82) * 0.35, 16]} />
-                              <meshBasicMaterial color="#f97316" transparent opacity={0.75 * (1 - (cyc - 0.82) / 0.18) * occ.emerge} depthWrite={false} />
-                            </mesh>
-                          )}
-                        </group>
-                      );
-                    })()}
-                    {/* Lubang terkena sinar matahari: helm berkilau pantulan sesaat */}
-                    {[0, 1, 3, 4].includes(occ.hole) &&
-                      (occ.state === 'rising' || (occ.state === 'up' && occ.t < 0.55)) && (() => {
-                        const glint =
-                          occ.state === 'rising'
-                            ? Math.sin(Math.min(1, occ.emerge) * Math.PI)
-                            : 1 - occ.t / 0.55;
-                        if (glint <= 0.04) return null;
-                        return (
-                          <group>
-                            <mesh position={[-0.18, 2.14, 0.3]} scale={[1.25, 0.38, 0.8]} rotation={[0.35, 0, -0.3]}>
-                              <sphereGeometry args={[0.3, 16, 10]} />
-                              <meshBasicMaterial color="#fff7cc" transparent opacity={0.65 * glint} depthWrite={false} />
-                            </mesh>
-                            <mesh position={[-0.3, 2.3, 0.44]} rotation={[0, sim.phase * 11, 0]} scale={[1, 1, 0.4]}>
-                              <octahedronGeometry args={[0.1 * glint + 0.015, 0]} />
-                              <meshBasicMaterial color="#ffffff" transparent opacity={0.95 * glint} depthWrite={false} />
-                            </mesh>
-                          </group>
-                        );
-                      })()}
+                    
+                    
                     {/* Kena 3x beruntun di lubang sama: mata berputar pusing
                         + bintang kecil melayang di atas helm */}
                     {(occ.dizzyT ?? 0) > 0 && (() => {
@@ -2615,6 +1943,26 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                         </group>
                       );
                     })()}
+                    
+                    {/* Kena Palu Emas: mata berputar spiral kecil sebentar
+                        (tambahan dari mata menyilang yang sudah ada) */}
+                    {(occ.spiralEyeT ?? 0) > 0 && (() => {
+                      const s01 = Math.min(1, (occ.spiralEyeT ?? 0) / 0.85);
+                      return [-0.16, 0.16].map((ex, i) => (
+                        <group key={`spiral-eye-${i}`} position={[ex, 1.9, 0.52]}>
+                          {[0.055, 0.095].map((r, k) => (
+                            <mesh key={k} rotation={[0, 0, sim.phase * (9 + k * 4) * (i ? -1 : 1) + k * 1.4]}>
+                              <torusGeometry args={[r, 0.014, 5, 18, Math.PI * 1.45]} />
+                              <meshBasicMaterial color="#f59e0b" transparent opacity={0.95 * s01} depthWrite={false} />
+                            </mesh>
+                          ))}
+                          <mesh position={[Math.cos(sim.phase * 13 + i * Math.PI) * 0.05, Math.sin(sim.phase * 13 + i * Math.PI) * 0.05, 0.01]}>
+                            <sphereGeometry args={[0.028, 8, 8]} />
+                            <meshBasicMaterial color="#1c1917" transparent opacity={0.95 * s01} depthWrite={false} />
+                          </mesh>
+                        </group>
+                      ));
+                    })()}
                     {/* Nyawa rendah: sesekali menguap lebar sesudah menyembul,
                         sebelum menetap di lubang */}
                     {hpFrac < 0.35 && occ.state === 'up' && occ.t > 0.34 && occ.t < 1.05 &&
@@ -2640,50 +1988,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                           </group>
                         );
                       })()}
-                    {/* Nyawa rendah: asap tipis dari retakan helm naik membentuk
-                        lingkaran kecil yang mengembang pelan lalu memudar */}
-                    {hpFrac < 0.35 && occ.state !== 'falling' && (() => {
-                      const cyc = (sim.phase * 0.26 + occ.hole * 0.31) % 1;
-                      const ringR = 0.11 + cyc * 0.26;
-                      return (
-                        <mesh
-                          position={[-0.1 + Math.sin(cyc * Math.PI * 1.6) * 0.07, 2.3 + cyc * 0.72, 0.28]}
-                          rotation={[-Math.PI / 2 + 0.22, 0, sim.phase * 0.7]}
-                        >
-                          <torusGeometry args={[ringR, 0.02 + cyc * 0.018, 7, 26]} />
-                          <meshBasicMaterial
-                            color="#d6d3d1"
-                            transparent
-                            opacity={0.42 * Math.sin(Math.min(1, cyc) * Math.PI) * occ.emerge}
-                            depthWrite={false}
-                          />
-                        </mesh>
-                      );
-                    })()}
-                    {/* Nyawa rendah: asap tipis dari retakan helm melengkung
-                        naik pelan seperti ular kecil */}
-                    {hpFrac < 0.35 && occ.state !== 'falling' &&
-                      [0, 1, 2, 3, 4].map((k) => {
-                        const cyc = (sim.phase * 0.32 + k / 5) % 1;
-                        return (
-                          <mesh
-                            key={`snake-smoke-${k}`}
-                            position={[
-                              -0.12 + Math.sin(cyc * Math.PI * 2.4 + sim.phase * 0.8) * 0.16 * cyc,
-                              2.24 + cyc * 0.85,
-                              0.26,
-                            ]}
-                          >
-                            <sphereGeometry args={[0.035 + cyc * 0.075, 8, 8]} />
-                            <meshBasicMaterial
-                              color="#a8a29e"
-                              transparent
-                              opacity={0.32 * (1 - cyc) * occ.emerge}
-                              depthWrite={false}
-                            />
-                          </mesh>
-                        );
-                      })}
                   </group>
                 );
               })()}
@@ -2705,29 +2009,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 scale={1.3}
               >
                 <SpikedObsidianHelmet helmetCracked={sim.charging && sim.chargeT >= 0.3} crackStage={crackStage} liftProgress={occ.helmetLiftT <= 0 ? 1 : 0} phase={sim.phase} />
-                {/* Nyawa rendah: asap tipis mengepul dari retakan helm */}
-                {crackStage >= 2 &&
-                  [0, 1, 2].map((k) => {
-                    const cyc = (sim.phase * 0.45 + k / 3) % 1;
-                    return (
-                      <mesh
-                        key={`smoke-${k}`}
-                        position={[
-                          0.14 + Math.sin(sim.phase * 2 + k * 2.1) * 0.07 * cyc,
-                          0.34 + cyc * 0.55,
-                          0.3,
-                        ]}
-                      >
-                        <sphereGeometry args={[0.05 + cyc * 0.1, 8, 8]} />
-                        <meshBasicMaterial
-                          color="#a8a29e"
-                          transparent
-                          opacity={0.34 * (1 - cyc) * occ.emerge}
-                          depthWrite={false}
-                        />
-                      </mesh>
-                    );
-                  })}
               </group>
             )}
             {occ.kind === 'bomb' && occ.state !== 'anticipate' && (
@@ -2756,25 +2037,8 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                   : 0;
               return (<group>
                 <RewardBall kind={occ.rewardKind ?? 'mystery'} position={[occHolePos[0], by, occHolePos[1]]} phase={sim.phase} scale={0.8 + occ.emerge * 0.35} />
-                {/* Bola emas kecil penanda + jejak kilau + bintang cling */}
-                <mesh position={[occHolePos[0]+0.42, by+0.32+highExtra, occHolePos[1]+0.18]}><sphereGeometry args={[0.13,16,12]} />
-                  <meshStandardMaterial color="#facc15" emissive="#f59e0b" emissiveIntensity={0.9} metalness={0.7} roughness={0.2}/></mesh>
-                {/* Bola emas memantul: cincin debu mungil mengembang
-                    sebentar di titik pantulan tiap kali menyentuh lantai */}
-                {(() => {
-                  const age = ((occ.t * 5.2) % Math.PI) / 5.2;
-                  if (age > 0.45 || occ.emerge < 0.5) return null;
-                  const p01 = age / 0.45;
-                  return (
-                    <mesh
-                      position={[occHolePos[0] + 0.42, 0.12, occHolePos[1] + 0.18]}
-                      rotation={[-Math.PI / 2, 0, 0]}
-                    >
-                      <ringGeometry args={[0.1 + p01 * 0.34, 0.16 + p01 * 0.42, 24]} />
-                      <meshBasicMaterial color="#d6d3d1" transparent opacity={0.55 * (1 - p01) * occ.emerge} side={2} depthWrite={false} />
-                    </mesh>
-                  );
-                })()}
+                
+                
                 {/* Bola emas memantul: jejak debu emas kecil di titik pantulan */}
                 {(() => {
                   const age = ((occ.t * 5.2) % Math.PI) / 5.2;
@@ -2798,31 +2062,13 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                     );
                   });
                 })()}
-                {/* Mendarat dari pantulan tinggi: cincin debu emas mungil
-                    mengembang sebentar di titik mendarat */}
-                {highCyc >= 3.05 && highCyc < 3.55 && occ.emerge > 0.5 && (() => {
-                  const p01 = (highCyc - 3.05) / 0.5;
-                  return (
-                    <group position={[occHolePos[0] + 0.42, 0, occHolePos[1] + 0.18]}>
-                      <mesh position={[0, 0.13, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                        <ringGeometry args={[0.12 + p01 * 0.5, 0.2 + p01 * 0.6, 28]} />
-                        <meshBasicMaterial color="#facc15" transparent opacity={0.75 * (1 - p01) * occ.emerge} side={2} depthWrite={false} />
-                      </mesh>
-                      {[0, 1, 2, 3, 4, 5].map((k) => {
-                        const a = (k / 6) * Math.PI * 2 + occ.hole;
-                        return (
-                          <mesh
-                            key={`high-land-dust-${k}`}
-                            position={[Math.cos(a) * (0.14 + p01 * 0.42), 0.16 + Math.sin(p01 * Math.PI) * 0.14, Math.sin(a) * (0.14 + p01 * 0.42)]}
-                          >
-                            <sphereGeometry args={[0.035 + p01 * 0.05, 8, 8]} />
-                            <meshBasicMaterial color="#fde68a" transparent opacity={0.8 * (1 - p01) * occ.emerge} depthWrite={false} />
-                          </mesh>
-                        );
-                      })}
-                    </group>
-                  );
-                })()}
+                <mesh
+                  position={[occHolePos[0] + 0.3, by + 0.42 + highExtra * 0.5, occHolePos[1] + 0.12]}
+                  rotation={[0.25, -0.35, 0.9]}
+                >
+                  <torusGeometry args={[0.34, 0.014, 5, 22, Math.PI * 0.85]} />
+                  <meshBasicMaterial color="#facc15" transparent opacity={0.55 * occ.emerge} depthWrite={false} />
+                </mesh>
                 {[0,1,2,3].map(k=>{const cyc=(sim.phase*1.5+k/4)%1; return (
                   <mesh key={`cling-${k}`} position={[occHolePos[0]+Math.cos(sim.phase*3+k*1.57)*0.55, by+0.25-cyc*0.7, occHolePos[1]+Math.sin(sim.phase*3+k*1.57)*0.4]} rotation={[0,sim.phase*7+k,0]}>
                     <octahedronGeometry args={[0.05*(1-cyc*0.4),0]} /><meshBasicMaterial color="#fde68a" transparent opacity={0.95*(1-cyc)} depthWrite={false}/></mesh>);})}
@@ -2864,26 +2110,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                     depthWrite={false}
                   />
                 </mesh>
-                {/* Kilau emas naik dari tepi lubang */}
-                {[0, 1, 2, 3, 4, 5].map((k) => {
-                  const cyc = (sim.phase * 0.8 + k / 6) % 1;
-                  const a = (k / 6) * Math.PI * 2 + sim.phase * 0.6;
-                  return (
-                    <mesh
-                      key={`rim-spark-${k}`}
-                      position={[Math.cos(a) * 0.8, 0.16 + cyc * 0.85, Math.sin(a) * 0.8]}
-                      rotation={[0, sim.phase * 5 + k, 0]}
-                    >
-                      <octahedronGeometry args={[0.045 * (1 - cyc * 0.5), 0]} />
-                      <meshBasicMaterial
-                        color="#fde68a"
-                        transparent
-                        opacity={0.95 * (1 - cyc) * occ.emerge}
-                        depthWrite={false}
-                      />
-                    </mesh>
-                  );
-                })}
               </group>
             )}
             {occ.kind === 'powerup' && occ.state !== 'anticipate' && (
@@ -2944,23 +2170,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                     </mesh>
                   );
                 })}
-                {/* Ekor kilau berbentuk spiral kecil mengikuti putaran bintang */}
-                {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => {
-                  const a = -sim.phase * 4.6 - k * 0.62;
-                  const r = 0.2 + k * 0.055;
-                  return (
-                    <mesh
-                      key={`star-spiral-${k}`}
-                      position={[Math.cos(a) * r, -0.16 - k * 0.085, Math.sin(a) * r * 0.7]}
-                      rotation={[0, sim.phase * 8 + k, 0]}
-                      scale={[1, 1, 0.45]}
-                    >
-                      <octahedronGeometry args={[0.055 * (1 - k / 11) + 0.01, 0]} />
-                      <meshBasicMaterial color={k % 2 ? '#fde68a' : '#fff7cc'} transparent opacity={0.92 * (1 - k / 9)} depthWrite={false} />
-                    </mesh>
-                  );
-                })}
-                <pointLight color="#facc15" intensity={1.6} distance={3} />
               </group>
             )}
             {/* Bintang Power-Up melayang: pantulan awan kecil bergerak
@@ -2990,31 +2199,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 })}
               </group>
             )}
-            {/* Bintang muncul dari lubang: satu sinar tipis jatuh dari atas
-                ke lubang itu sebentar lalu memudar */}
-            {occ.kind === 'powerup' && occ.state !== 'falling' && (() => {
-              const ray01 =
-                occ.state === 'anticipate'
-                  ? Math.max(0, Math.min(1, (occ.t - 0.12) / 0.3))
-                  : Math.max(0, 1 - occ.emerge / 0.8);
-              if (ray01 <= 0.03) return null;
-              return (
-                <group position={[occHolePos[0], 0, occHolePos[1]]}>
-                  <mesh position={[0, 1.95, 0]}>
-                    <cylinderGeometry args={[0.032, 0.05, 3.1, 8]} />
-                    <meshBasicMaterial color="#fff7cc" transparent opacity={0.85 * ray01} depthWrite={false} />
-                  </mesh>
-                  <mesh position={[0, 1.95, 0]}>
-                    <cylinderGeometry args={[0.1, 0.16, 3.1, 10]} />
-                    <meshBasicMaterial color="#fde68a" transparent opacity={0.28 * ray01} depthWrite={false} />
-                  </mesh>
-                  <mesh position={[0, 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                    <circleGeometry args={[0.34 + (1 - ray01) * 0.2, 24]} />
-                    <meshBasicMaterial color="#fde68a" transparent opacity={0.5 * ray01} side={2} depthWrite={false} />
-                  </mesh>
-                </group>
-              );
-            })()}
             {/* Bintang Power-Up melayang: kilau bintang kecil sesekali
                 jatuh pelan ke lubang tetangga lalu memudar */}
             {occ.kind === 'powerup' && occ.state !== 'anticipate' && (() => {
@@ -3092,6 +2276,28 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 <meshBasicMaterial color="#d6d3d1" transparent opacity={0.45 * (1 - p01)} depthWrite={false} />
               </mesh>
             ))}
+            
+            {/* Kena 3x beruntun di lubang yang sama: helm mengeluarkan
+                hujan kerikil mungil dari atas yang jatuh dan memudar */}
+            {(fx.sameCount ?? 0) >= 3 &&
+              [0, 1, 2, 3, 4, 5, 6, 7].map((k) => {
+                const fall = Math.min(1, Math.max(0, fx.t * 1.35 - (k % 4) * 0.09));
+                const a = k * 2.35 + fi;
+                return (
+                  <mesh
+                    key={`gravel-rain-${k}`}
+                    position={[
+                      fxX + Math.cos(a) * (0.16 + (k % 3) * 0.13),
+                      2.75 - fall * fall * 2.45,
+                      fxZ + Math.sin(a) * (0.16 + (k % 3) * 0.13),
+                    ]}
+                    rotation={[fx.t * 8 + k, a, fx.t * 6]}
+                  >
+                    <dodecahedronGeometry args={[0.04 + (k % 3) * 0.014, 0]} />
+                    <meshStandardMaterial color={k % 2 ? '#a8a29e' : '#78716c'} roughness={1} transparent opacity={0.95 * (1 - fall * 0.75)} />
+                  </mesh>
+                );
+              })}
             {/* Percikan batu kecil beterbangan dari titik kena */}
             {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
               const a = (i / 8) * Math.PI * 2 + fi * 1.7;
@@ -3156,50 +2362,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             {[0,1,2].map(i=>{const a=i*2.1+fi; return (
               <mesh key={`slowshard-${i}`} position={[fxX+Math.cos(a)*(0.25+p01*0.5),1.5-p01*p01*1.15,fxZ+Math.sin(a)*(0.25+p01*0.5)]} rotation={[fx.t*2.2+i,a,fx.t*1.7]}>
                 <dodecahedronGeometry args={[0.06,0]} /><meshStandardMaterial color="#78716c" roughness={1} transparent opacity={1-p01*0.9}/></mesh>);})}
-            {/* Serpihan batu terlepas melayang jatuh ke lubang tetangga,
-                kepulan debu mungil "tok" saat mendarat */}
-            {(() => {
-              const col = fx.hole % 3;
-              const neighbor = fx.hole + (col < 2 ? 1 : -1);
-              const [nx, nz] = HOLES[neighbor] ?? [fxX, fxZ];
-              const flight = Math.min(1, fx.t / 0.72);
-              const landed = fx.t >= 0.72;
-              const tok01 = landed ? Math.min(1, (fx.t - 0.72) / 0.23) : 0;
-              return (
-                <group>
-                  {!landed && (
-                    <mesh
-                      position={[
-                        fxX + (nx - fxX) * flight,
-                        1.6 + Math.sin(flight * Math.PI) * 0.85 - flight * 1.35,
-                        fxZ + (nz - fxZ) * flight,
-                      ]}
-                      rotation={[fx.t * 9, fx.t * 7, fx.t * 5]}
-                    >
-                      <dodecahedronGeometry args={[0.075, 0]} />
-                      <meshStandardMaterial color="#78716c" roughness={1} />
-                    </mesh>
-                  )}
-                  {landed && tok01 < 1 && (
-                    <group position={[nx, 0, nz]}>
-                      <mesh position={[0, 0.14, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                        <ringGeometry args={[0.16 + tok01 * 0.4, 0.24 + tok01 * 0.48, 24]} />
-                        <meshBasicMaterial color="#d6d3d1" transparent opacity={0.6 * (1 - tok01)} side={2} depthWrite={false} />
-                      </mesh>
-                      {[0, 1, 2].map((k) => (
-                        <mesh
-                          key={k}
-                          position={[Math.sin(k * 2.2 + fi) * 0.22, 0.22 + tok01 * 0.22, Math.cos(k * 2.2 + fi) * 0.22]}
-                        >
-                          <sphereGeometry args={[0.07 + tok01 * 0.09, 8, 8]} />
-                          <meshBasicMaterial color="#e7e5e4" transparent opacity={0.5 * (1 - tok01)} depthWrite={false} />
-                        </mesh>
-                      ))}
-                    </group>
-                  )}
-                </group>
-              );
-            })()}
+            
             {/* Serpihan batu kecil terlepas jatuh ke dalam lubang, lalu
                 kepulan debu mungil naik dari dalam lubang */}
             {(() => {
@@ -3237,13 +2400,9 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 </group>
               );
             })()}
-            {/* Palu Emas kena: kilau emas singkat menempel di tepi lubang */}
+            {/* Palu Emas kena: cincin benturan besar + debu bintang */}
             {fx.golden && (
               <group position={[fxX, 0, fxZ]}>
-                <mesh position={[0, 0.16, 0]} rotation={[-Math.PI / 2, 0, sim.phase * 2]}>
-                  <ringGeometry args={[0.78, 0.9, 36]} />
-                  <meshBasicMaterial color="#fbbf24" transparent opacity={0.9 * (1 - p01)} side={2} depthWrite={false} />
-                </mesh>
                 {/* Cincin kejut tanah berlapis ganda */}
                 {[0, 1].map((layer) => {
                   const lp = Math.max(0, Math.min(1, p01 * 1.25 - layer * 0.22));
@@ -3268,15 +2427,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                     >
                       <octahedronGeometry args={[0.065 * (1 - p01 * 0.4), 0]} />
                       <meshBasicMaterial color="#fde68a" transparent opacity={0.95 * (1 - p01)} depthWrite={false} />
-                    </mesh>
-                  );
-                })}
-                {[0, 1, 2, 3, 4, 5].map((i) => {
-                  const a = (i / 6) * Math.PI * 2 + sim.phase * 1.5;
-                  return (
-                    <mesh key={`gold-rim-${i}`} position={[Math.cos(a) * 0.84, 0.22 + Math.sin(p01 * Math.PI) * 0.18, Math.sin(a) * 0.84]} rotation={[0, sim.phase * 7 + i, 0]}>
-                      <octahedronGeometry args={[0.05, 0]} />
-                      <meshBasicMaterial color="#fde68a" transparent opacity={1 - p01} depthWrite={false} />
                     </mesh>
                   );
                 })}
@@ -3365,6 +2515,24 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             </mesh>
           );
         })}
+      {/* Kombo 10: semua lubang berkilau emas sekali serentak */}
+      {sim.combo10T > 0 &&
+        HOLES.map(([hx, hz], h) => {
+          const p01 = 1 - sim.combo10T / 1.45;
+          const shine = Math.sin(Math.min(1, p01) * Math.PI);
+          return (
+            <group key={`combo10-${h}`} position={[hx, 0, hz]}>
+              <mesh position={[0, 0.14, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.68 + p01 * 0.3, 0.88 + p01 * 0.34, 32]} />
+                <meshBasicMaterial color="#facc15" transparent opacity={0.75 * shine} side={2} depthWrite={false} />
+              </mesh>
+              <mesh position={[0.3, 0.42 + shine * 0.25, 0.3]} rotation={[0, sim.phase * 9 + h, 0]} scale={[1, 1, 0.4]}>
+                <octahedronGeometry args={[0.085 * shine + 0.012, 0]} />
+                <meshBasicMaterial color="#fff7cc" transparent opacity={0.95 * shine} depthWrite={false} />
+              </mesh>
+            </group>
+          );
+        })}
       {/* Transisi gelombang: semua lubang berdenyut sekali + debu dari lubang tengah */}
       {sim.wavePulseT > 0 && (() => {
         const p01 = 1 - sim.wavePulseT / 1.1;
@@ -3393,66 +2561,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           </group>
         );
       })()}
-      {/* Transisi gelombang: Golem dari lubang tengah melambaikan satu
-          tangan kecil sekali sebelum gelombang berikutnya */}
-      {sim.waveWaveT > 0 && (() => {
-        const p01 = 1 - sim.waveWaveT / 1.6;
-        const emerge =
-          p01 < 0.22 ? p01 / 0.22 : p01 > 0.78 ? Math.max(0, 1 - (p01 - 0.78) / 0.22) : 1;
-        const wave = Math.sin(p01 * Math.PI * 4.5) * 0.55 * Math.sin(Math.min(1, p01 / 0.78) * Math.PI);
-        return (
-          <group position={[0, 0, -2.5]}>
-            <GolemMonster position={[0, 0.02, 0]} phase={sim.phase} emergeProgress={emerge} combatState="friendly" isFriendly scale={0.98} />
-            <group position={[0.52, 1.32 * emerge, 0.3]} rotation={[0, 0, -0.7 + wave]}>
-              <mesh position={[0, 0.22, 0]} castShadow>
-                <capsuleGeometry args={[0.07, 0.3, 3, 8]} />
-                <meshStandardMaterial color="#78716c" roughness={1} />
-              </mesh>
-              <mesh position={[0, 0.48, 0]} scale={[1, 0.8, 1.1]} castShadow>
-                <dodecahedronGeometry args={[0.15, 0]} />
-                <meshStandardMaterial color="#8a7a68" roughness={1} />
-              </mesh>
-              {[-0.08, 0, 0.08].map((fx2, k) => (
-                <mesh key={k} position={[fx2, 0.62, 0.05]} rotation={[0, 0, fx2 * 2.4]} castShadow>
-                  <capsuleGeometry args={[0.032, 0.1, 3, 8]} />
-                  <meshStandardMaterial color="#8a7a68" roughness={1} />
-                </mesh>
-              ))}
-            </group>
-          </group>
-        );
-      })()}
-      {/* Rumput rontok berjatuhan saat Golem muncul dari lubang lama */}
-      {sim.grassFallFx.map((fx, fi) => {
-        const [fxX, fxZ] = HOLES[fx.hole] ?? [0, -2.5];
-        const p01 = Math.min(1, fx.t / 0.8);
-        return (
-          <group key={`grass-fall-${fi}`} position={[fxX, 0, fxZ]}>
-            {[0.3, 1.4, 2.5, 3.7, 4.8, 5.9].map((a, k) => {
-              const dist = 0.78 + p01 * (0.35 + (k % 3) * 0.14);
-              return (
-                <mesh
-                  key={k}
-                  position={[
-                    Math.cos(a + fx.hole * 0.6) * dist,
-                    0.42 * fx.amount * (1 - p01) + 0.06,
-                    Math.sin(a + fx.hole * 0.6) * dist,
-                  ]}
-                  rotation={[p01 * 2.4 + k, 0, p01 * 3.1 * (k % 2 ? 1 : -1)]}
-                >
-                  <coneGeometry args={[0.035, 0.36 * fx.amount + 0.08, 5]} />
-                  <meshStandardMaterial
-                    color={k % 2 ? '#65a30d' : '#3f6212'}
-                    roughness={1}
-                    transparent
-                    opacity={1 - p01 * 0.9}
-                  />
-                </mesh>
-              );
-            })}
-          </group>
-        );
-      })}
       {/* Kepala tenggelam: pusaran debu berputar di tepi lubang */}
       {sim.occs
         .filter((o) => o.state === 'falling')
@@ -3552,60 +2660,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 <meshBasicMaterial color="#e7e5e4" transparent opacity={0.5 * (1 - p01)} depthWrite={false} />
               </mesh>
             ))}
-            {/* Cincin debu samar tertinggal di lubang kosong, memudar perlahan */}
-            {(() => {
-              const slow01 = Math.min(1, fx.t / 1.45);
-              return (
-                <mesh position={[fxX, 0.1, fxZ]} rotation={[-Math.PI / 2, 0, fx.t * 0.35]}>
-                  <ringGeometry args={[0.5 + slow01 * 0.55, 0.62 + slow01 * 0.62, 32]} />
-                  <meshBasicMaterial
-                    color="#e7e5e4"
-                    transparent
-                    opacity={0.34 * Math.sin(Math.min(1, slow01 * 1.15) * Math.PI)}
-                    side={2}
-                    depthWrite={false}
-                  />
-                </mesh>
-              );
-            })()}
-            {/* Debu naik membentuk awan kecil berbentuk jamur sebentar
-                lalu memudar (visual saja, tanpa hukuman baru) */}
-            {fx.t < 1.0 && (() => {
-              const m01 = Math.min(1, fx.t / 1.0);
-              const grow = Math.sin(Math.min(1, m01 * 1.15) * Math.PI);
-              if (grow <= 0.03) return null;
-              return (
-                <group position={[fxX, 0, fxZ]}>
-                  {[0, 1, 2].map((k) => (
-                    <mesh
-                      key={`mushroom-stem-${k}`}
-                      position={[Math.sin(k * 2.4 + fi) * 0.07, 0.28 + k * 0.24 * grow, Math.cos(k * 2.4 + fi) * 0.07]}
-                      scale={[1 - k * 0.14, 1, 1 - k * 0.14]}
-                    >
-                      <sphereGeometry args={[0.15 + m01 * 0.07, 10, 8]} />
-                      <meshBasicMaterial color="#e7e5e4" transparent opacity={0.5 * grow} depthWrite={false} />
-                    </mesh>
-                  ))}
-                  <mesh position={[0, 0.62 + grow * 0.34, 0]} scale={[1.35 + m01 * 0.5, 0.52, 1.35 + m01 * 0.5]}>
-                    <sphereGeometry args={[0.34, 14, 10]} />
-                    <meshBasicMaterial color="#f5f5f4" transparent opacity={0.55 * grow} depthWrite={false} />
-                  </mesh>
-                  {[0, 1, 2, 3].map((k) => {
-                    const a = (k / 4) * Math.PI * 2 + fi;
-                    return (
-                      <mesh
-                        key={`mushroom-cap-${k}`}
-                        position={[Math.cos(a) * (0.34 + m01 * 0.2), 0.56 + grow * 0.3, Math.sin(a) * (0.34 + m01 * 0.2)]}
-                        scale={[1, 0.55, 1]}
-                      >
-                        <sphereGeometry args={[0.16 + m01 * 0.05, 10, 8]} />
-                        <meshBasicMaterial color="#e7e5e4" transparent opacity={0.45 * grow} depthWrite={false} />
-                      </mesh>
-                    );
-                  })}
-                </group>
-              );
-            })()}
           </group>
         );
       })}
@@ -3696,49 +2750,25 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             ? 0.55 + hammerLift * 1.5 + strike * 0.25
             : 0.5 + charge01 * 0.55 + Math.sin(sim.phase * 2.2) * 0.03;
         return (
-          <mesh
-            position={[shX - 0.18 + idleTapDip * 0.08, 0.065, shZ - 0.22]}
-            rotation={[-Math.PI / 2, 0, -0.5]}
-            scale={[grow * 1.35, grow, 1]}
-          >
-            <circleGeometry args={[0.62, 26]} />
-            <meshBasicMaterial
-              color="#292524"
-              transparent
-              opacity={0.16 + charge01 * 0.14 + hammerLift * 0.35 + strike * 0.12}
-              depthWrite={false}
-            />
-          </mesh>
+          <group>
+            <mesh
+              position={[shX - 0.18 + idleTapDip * 0.08, 0.065, shZ - 0.22]}
+              rotation={[-Math.PI / 2, 0, -0.5]}
+              scale={[grow * 1.35, grow, 1]}
+            >
+              <circleGeometry args={[0.62, 26]} />
+              <meshBasicMaterial
+                color="#292524"
+                transparent
+                opacity={0.16 + charge01 * 0.14 + hammerLift * 0.35 + strike * 0.12}
+                depthWrite={false}
+              />
+            </mesh>
+            
+          </group>
         );
       })()}
-      {/* Kepulan debu kecil saat palu menempel lalu terangkat kembali */}
-      {sim.swingT >= 0 && swing01 > 0.48 && swing01 < 0.97 &&
-        (() => {
-          const [dX, dZ] = HOLES[sim.swingHole] ?? [0, -2.5];
-          const p01 = (swing01 - 0.48) / 0.49;
-          return (
-            <group position={[dX, 0, dZ]}>
-              {[0, 1, 2, 3].map((k) => {
-                const a = (k / 4) * Math.PI * 2 + 0.6;
-                const dist = 0.45 + p01 * 0.55;
-                return (
-                  <mesh
-                    key={k}
-                    position={[Math.cos(a) * dist, 0.2 + p01 * 0.34, Math.sin(a) * dist]}
-                  >
-                    <sphereGeometry args={[0.09 + p01 * 0.15, 8, 8]} />
-                    <meshBasicMaterial
-                      color="#d6d3d1"
-                      transparent
-                      opacity={0.5 * (1 - p01)}
-                      depthWrite={false}
-                    />
-                  </mesh>
-                );
-              })}
-            </group>
-          );
-        })()}
+      
       {/* Kepulan debu mungil tiap ketukan palu saat diam */}
       {idleTapDip > 0.55 &&
         [0, 1].map((k) => (
@@ -3768,63 +2798,6 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
               <octahedronGeometry args={[0.05-k*0.006,0]} /><meshBasicMaterial color="#fde68a" transparent opacity={0.9-k*0.16} depthWrite={false}/></mesh>);})}
         </group>
       )}
-      {/* Jejak gerak palu: garis samar tipis mengikuti arah gerak palu
-          saat berpindah antar lubang, cepat memudar */}
-      {sim.hammerTrailFx.map((fx, fi) => {
-        const fade = Math.max(0, 1 - fx.t / 0.38);
-        return (
-          <mesh
-            key={`hammer-trail-${fi}`}
-            position={[fx.x, hammerY + 0.32, fx.z]}
-            rotation={[0, -fx.angle, 0]}
-          >
-            <boxGeometry args={[0.62, 0.025, 0.1]} />
-            <meshBasicMaterial color="#f5f5f4" transparent opacity={0.3 * fade} depthWrite={false} />
-          </mesh>
-        );
-      })}
-      {/* Palu berpindah antar lubang dengan cepat: ujung palu meninggalkan
-          bayangan gerak ganda samar yang cepat memudar mengikuti arah gerak */}
-      {(() => {
-        const dxH = cursorPos[0] - sim.hammerX;
-        const dzH = cursorPos[1] - sim.hammerZ;
-        const distH = Math.hypot(dxH, dzH);
-        if (distH < 0.55 || sim.swingT >= 0) return null;
-        const ux = dxH / distH;
-        const uz = dzH / distH;
-        const strength = Math.min(1, (distH - 0.55) / 1.6);
-        return [1, 2].map((k) => (
-          <group
-            key={`hammer-afterimage-${k}`}
-            position={[
-              sim.hammerX + 0.5 - ux * 0.42 * k,
-              hammerY + 0.06 * k,
-              sim.hammerZ + 0.6 - uz * 0.42 * k,
-            ]}
-            rotation={[-0.72, -0.18, -0.34]}
-            scale={1.55}
-          >
-            <mesh position={[0, 0.34, 0]}>
-              <boxGeometry args={[0.62, 0.3, 0.3]} />
-              <meshBasicMaterial
-                color={sim.goldenT > 0 ? '#fde68a' : '#e7e5e4'}
-                transparent
-                opacity={(k === 1 ? 0.3 : 0.15) * strength}
-                depthWrite={false}
-              />
-            </mesh>
-            <mesh position={[0, -0.28, 0]} rotation={[0, 0, 0.12]}>
-              <capsuleGeometry args={[0.055, 0.85, 3, 8]} />
-              <meshBasicMaterial
-                color={sim.goldenT > 0 ? '#facc15' : '#d6d3d1'}
-                transparent
-                opacity={(k === 1 ? 0.22 : 0.1) * strength}
-                depthWrite={false}
-              />
-            </mesh>
-          </group>
-        ));
-      })()}
       {/* Palu Kakek utuh di dunia permainan: meluncur ke lubang yang dipilih,
           terangkat saat menahan, lalu menghantam dari atas saat dilepas. */}
       <group
@@ -3833,6 +2806,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
         scale={1.55}
       >
         <GrandpaHammer chargeLevel={charge01} swingProgress={0.5} golden={Math.max(golden01, specialGlint)} />
+        
       </group>
       {/* Kombo mencapai 5: pusaran pita emas singkat mengelilingi gagang palu */}
       {sim.ribbonT > 0 && (() => {
@@ -3861,58 +2835,7 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           </group>
         );
       })()}
-      {/* Kupu-kupu kecil sesekali hinggap sebentar di gagang palu saat
-          palu diam, lalu terbang pergi */}
-      {sim.idleT > 2.4 && sim.idleT < 7.6 && sim.swingT < 0 && (() => {
-        const bt = sim.idleT - 2.4;
-        const perch: [number, number, number] = [
-          sim.hammerX + 0.34,
-          hammerY + 0.62,
-          sim.hammerZ + 0.52,
-        ];
-        const ease = (v: number) => v * v * (3 - 2 * v);
-        let pos: [number, number, number];
-        let flying = true;
-        if (bt < 1.3) {
-          const k = ease(Math.min(1, bt / 1.3));
-          pos = [
-            perch[0] - 2.6 * (1 - k),
-            perch[1] + 0.9 * (1 - k) + Math.sin(k * Math.PI) * 0.3,
-            perch[2] + 1.5 * (1 - k),
-          ];
-        } else if (bt < 3.9) {
-          flying = false;
-          pos = [perch[0], perch[1] + Math.sin(sim.phase * 2.3) * 0.015, perch[2]];
-        } else {
-          const k = ease(Math.min(1, (bt - 3.9) / 1.3));
-          pos = [
-            perch[0] + 2.7 * k,
-            perch[1] + 1.0 * k + Math.sin(k * Math.PI) * 0.35,
-            perch[2] - 1.4 * k,
-          ];
-        }
-        const flap = flying ? Math.sin(sim.phase * 20) * 0.95 : 0.28 + Math.sin(sim.phase * 2.5) * 0.3;
-        return (
-          <group position={pos} rotation={[0, flying ? 0.9 : 2.3, 0]}>
-            <mesh rotation={[Math.PI / 2, 0, 0]}>
-              <capsuleGeometry args={[0.02, 0.12, 3, 6]} />
-              <meshStandardMaterial color="#292524" roughness={0.9} />
-            </mesh>
-            {[-1, 1].map((side) => (
-              <group key={side} rotation={[0, 0, side * flap]}>
-                <mesh position={[side * 0.12, 0.02, 0.03]} scale={[1.35, 0.16, 0.95]}>
-                  <sphereGeometry args={[0.1, 10, 8]} />
-                  <meshStandardMaterial color="#f9a8d4" emissive="#9d174d" emissiveIntensity={0.32} roughness={0.7} />
-                </mesh>
-                <mesh position={[side * 0.09, 0.015, -0.09]} scale={[1.05, 0.16, 0.8]}>
-                  <sphereGeometry args={[0.075, 10, 8]} />
-                  <meshStandardMaterial color="#a3e635" emissive="#3f6212" emissiveIntensity={0.3} roughness={0.7} />
-                </mesh>
-              </group>
-            ))}
-          </group>
-        );
-      })()}
+      
       {/* Palu diam lama bersandar: ujungnya mengepulkan debu sangat kecil
           sekali, lalu semut kecil memanjat gagang sebentar dan turun lagi */}
       {lean01 > 0.5 && sim.idleT > 6.1 && sim.idleT < 6.9 && (() => {
@@ -4089,10 +3012,8 @@ export const GolemGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
               </mesh>
             );
           })}
-          <pointLight position={[sim.hammerX + 0.5, hammerY + 0.25, sim.hammerZ + 0.6]} color="#facc15" intensity={1.5} distance={2.6} />
         </group>
       )}
-      <AmbientParticles color="#e7e5e4" count={26} center={[0, 1.6, -2.4]} spread={[8, 3, 6]} size={0.035} opacity={0.45} />
       <JuiceLayer />
       {sim.status === 'won' && mode === 'cerita' && (
         <>

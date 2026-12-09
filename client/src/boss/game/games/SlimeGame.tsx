@@ -11,7 +11,7 @@ import type { HudData } from '../Hud';
 import { drainEvents } from '../hooks';
 import { REF } from '../reference';
 import { playSfx } from '../sfx';
-import { AmbientParticles, JuiceLayer, SafeFloatingText, emitJuice, emitScreenFx } from '../juice';
+import { JuiceLayer, SafeFloatingText, emitJuice, emitScreenFx } from '../juice';
 import { advanceLaneSlide, advanceRealtime, breathScale, newLaneSlide, realDt, retargetLaneSlide, type LaneSlide } from '../feel';
 import { fmtDtk, publishDebug } from '../telemetry';
 import { RewardBall, grantReward, nextRewardDelay, nextRewardKind, noteRewardSpawn, rewardHudLabel, rewardScoreMultiplier, tickRewards, type RewardKind } from '../reward';
@@ -50,16 +50,6 @@ const TRAVEL_DIST = RAKA_Z - SPAWN_Z;
 const LANE_CENTER_Z = (RAKA_Z + SPAWN_Z) / 2;
 const LANE_LENGTH = TRAVEL_DIST + 1.5;
 const LANE_X = [...REF.slime.laneX];
-// Titik tetesan gel dari langit-langit (dipakai render + cek kena gelembung).
-const CEILING_DRIPS: Array<[number, number]> = [
-  [-3.05, -15.2],
-  [-1.75, -9.8],
-  [-0.35, -5.1],
-  [1.15, -12.4],
-  [2.5, -7.2],
-  [3.25, -2.3],
-];
-
 interface Bubble {
   id: number;
   lane: number; // 0..2
@@ -77,7 +67,6 @@ interface Bubble {
   crown?: boolean; // ditebas tepat di tengah jalurnya: percikan mahkota gel
   starGel?: boolean; // ditebas tepat di atas garis tebasan: bintang gel berputar
   poisonWarned?: boolean; // pengumuman HATI-HATI, RACUN! sudah tampil untuk gelembung ini
-  dripHitT?: number; // sisa goyang sesudah tetesan langit-langit mengenainya
   pulsePhase: number; // fase denyut mengikuti detak boss, dipercepat dekat ujung jalur (visual saja)
 }
 interface Gel {
@@ -202,7 +191,6 @@ interface Sim {
   firstRewardDone: boolean;
   lastArrival: string; // baris telemetri gelembung tiba terakhir
   gelOnShovelT: number; // sisa gel menempel di ujung sekop
-  puddles: Array<{ x: number; z: number; t: number; mother: boolean; escape?: boolean; poison?: boolean }>;
   comboLane: number;
   comboCount: number;
   comboT: number;
@@ -226,7 +214,6 @@ interface Sim {
   scoreMilestoneT: number; // teks kecil "1000 POIN!" melayang saat skor melewati kelipatan 1000
   scoreMilestoneN: number;
   lastScoreMilestone: number;
-  rewardPopFx: { x: number; z: number; t: number } | null; // gelembung mungil Bola Hadiah pecah satu per satu // lama diam di jalur kosong (sekop disandarkan sebentar)
   warmupT: number; // -1 diam; 0..1,4 pemanasan boss di awal gelombang (visual saja)
   motherAnnouncedWave: number; // gelombang terakhir pengumuman gelembung ibu tampil
   motherAnnounceT: number;
@@ -237,7 +224,6 @@ interface Sim {
   poisonShovelGlowT: number; // uap racun menempel: sekop berkilau hijau pudar sebentar
   noseCoverT: number; // Raka menutup hidung saat gelembung beracun mendekat
   noseCoverBubbleId: number;
-  footprints: Array<{ x: number; z: number; t: number; rot: number }>; // jejak kaki gel saat pindah jalur
   waveDoneT: number; // -1 diam; 0..1,7 perayaan gelombang selesai + boss menguap/menggosok mata
   faceWipeT: number; // -1 diam; 0..0,95 percikan gel kena wajah Raka: kedip + usap pipi
   faceWipeCooldown: number;
@@ -246,18 +232,25 @@ interface Sim {
   bossNodT: number; // sisa boss menoleh + mengangguk puas saat gelembung lolos
   bossNodDir: number; // arah jalur gelembung yang lolos (-1/0/1)
   hudBubblePulseT: number; // sisa denyut ikon gelembung HUD saat gelembung baru muncul
-  wetMarks: Array<{ x: number; z: number; t: number; mother: boolean }>; // kilau basah sesudah genangan menguap
   floorStains: Array<{ x: number; z: number; t: number; r: number; mother: boolean; poison: boolean }>; // noda bekas pecah menumpuk tipis, memudar penuh antar gelombang
   bossReliefT: number; // -1 diam; boss menghela napas lega + mengusap dahi saat gelombang hampir selesai
   bossReliefWave: number; // gelombang terakhir usapan dahi lega tampil (sekali per gelombang)
-  bossSoapT: number; // -1 diam; boss meniup gelembung sabun hiasan saat diam (tanpa hitbox/skor)
-  bossSoapCooldown: number;
-  bossDripT: number; // -1 diam; tetesan langit-langit jatuh ke kepala boss
-  bossDripCooldown: number;
   breathEyesT: number; // Raka menahan napas + menutup mata sesudah racun pecah di dekatnya
   shovelMintGlowT: number; // sekop berkilau hijau pudar sesudah 3 tebasan beruntun tanpa meleset
   poisonWarnT: number; // pengumuman HATI-HATI, RACUN! (sekali per gelembung beracun)
   waveEscapes: number; // gelembung lolos/racun ditebas gelombang ini (penghitung sisa HUD)
+  // Detail visual saja: kipas ujung busur, boss frustrasi, helaan Raka,
+  // HUD kombo 10, pengumuman jalur bersih, jejak uap ujung sekop, noda hati.
+  fanFx: Array<{ x: number; z: number; t: number; mother: boolean }>;
+  slashStreak5: number;
+  bossFrustratedT: number;
+  rakaSighT: number;
+  rakaSighWave: number;
+  combo10HudT: number;
+  cleanLaneT: number;
+  waveEscapeOnly: number;
+  poisonTipTrailT: number;
+  heartStains: Array<{ x: number; z: number; t: number; mother: boolean; poison: boolean }>;
 }
 
 const newSim = (): Sim => ({
@@ -305,7 +298,6 @@ const newSim = (): Sim => ({
   firstRewardDone: false,
   lastArrival: '',
   gelOnShovelT: 0,
-  puddles: [],
   comboLane: -9,
   comboCount: 0,
   comboT: 0,
@@ -329,7 +321,6 @@ const newSim = (): Sim => ({
   scoreMilestoneT: 0,
   scoreMilestoneN: 0,
   lastScoreMilestone: 0,
-  rewardPopFx: null,
   warmupT: 0, // gelombang pertama ikut pemanasan
   motherAnnouncedWave: 0,
   motherAnnounceT: 0,
@@ -340,7 +331,6 @@ const newSim = (): Sim => ({
   poisonShovelGlowT: 0,
   noseCoverT: 0,
   noseCoverBubbleId: -1,
-  footprints: [],
   waveDoneT: -1,
   faceWipeT: -1,
   faceWipeCooldown: 0,
@@ -349,18 +339,23 @@ const newSim = (): Sim => ({
   bossNodT: 0,
   bossNodDir: 0,
   hudBubblePulseT: 0,
-  wetMarks: [],
   floorStains: [],
   bossReliefT: -1,
   bossReliefWave: 0,
-  bossSoapT: -1,
-  bossSoapCooldown: 2.5,
-  bossDripT: -1,
-  bossDripCooldown: 5,
   breathEyesT: 0,
   shovelMintGlowT: 0,
   poisonWarnT: 0,
   waveEscapes: 0,
+  fanFx: [],
+  slashStreak5: 0,
+  bossFrustratedT: 0,
+  rakaSighT: -1,
+  rakaSighWave: 0,
+  combo10HudT: 0,
+  cleanLaneT: 0,
+  waveEscapeOnly: 0,
+  poisonTipTrailT: 0,
+  heartStains: [],
 });
 
 // Ayunan sabit terbaca di layar: menyapu 0,14 dtk ke pose tengah, pose
@@ -383,16 +378,6 @@ const smooth01 = (x: number) => { const c = Math.max(0, Math.min(1, x)); return 
 // pecah satu per satu, lalu pecah jadi genangan besar yang menguap.
 const DEFEAT_TOTAL = 3.6;
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
-// Umur genangan gel (visual saja): genangan gelembung ibu lebih besar
-// dan menguap lebih lama daripada genangan biasa/lolos.
-const puddleLife = (pd: { mother: boolean; escape?: boolean }, freeMode = true) =>
-  freeMode && pd.mother ? (pd.escape ? 5.6 : 5.0) : pd.escape ? 4.4 : 3.2;
-function mixHex(a: string, b: string, t: number): string {
-  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
-  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
-  const c = pa.map((v, i) => Math.round(v + ((pb[i] ?? v) - v) * clamp01(t)));
-  return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
-}
 function slashSwing(t: number): number {
   if (t < 0) return 0;
   if (t < 0.14) return -0.15 + 0.85 * smooth01(t / 0.14); // sapuan ke tengah
@@ -400,12 +385,6 @@ function slashSwing(t: number): number {
   const x = (t - SLASH_HOLD_END) / (SLASH_TOTAL - SLASH_HOLD_END);
   return 0.8 * (1 - smooth01(x)) + Math.sin(Math.min(1, x) * Math.PI) * 0.18;
 }
-
-// Boss dianggap diam untuk lidah gel: tidak sedang telegraf melepas gelembung.
-function bossIdleTongue(sim: Sim): boolean {
-  return sim.pending === null && sim.status === 'playing' && sim.defeatT < 0;
-}
-
 export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recoveredCount, onHud, onEnd }) => {
   const simRef = useRef<Sim | null>(null);
   if (!simRef.current) simRef.current = newSim();
@@ -424,13 +403,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
         // Animasi pecah berlanjut sesudah selesai.
         for (const b of sim.bubbles) if (b.pop > 0) b.pop = Math.min(1, b.pop + dt * 2.4);
         sim.bubbles = sim.bubbles.filter((b) => b.pop < 1);
-        for (const pd of sim.puddles) pd.t += dt;
-        for (const pd of sim.puddles) {
-          if (pd.t >= puddleLife(pd, mode === 'bebas')) sim.wetMarks.push({ x: pd.x, z: pd.z, t: 0, mother: pd.mother });
-        }
-        sim.puddles = sim.puddles.filter((pd) => pd.t < puddleLife(pd, mode === 'bebas'));
-        for (const wm of sim.wetMarks) wm.t += dt;
-        sim.wetMarks = sim.wetMarks.filter((wm) => wm.t < 1.7).slice(-8);
         for (const e of sim.effects) e.t += dt;
         sim.effects = sim.effects.filter((e) => e.t < 1.4);
         sim.poisonAnnounceT = Math.max(0, sim.poisonAnnounceT - dt);
@@ -487,6 +459,19 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     // percikan gel membentuk bintang kecil yang berputar pelan
     // sebentar sebelum jatuh dan menguap (visual saja).
     if (!bySpecial && Math.abs(b.z - 0.95) < 0.4) b.starGel = true;
+    // Ditebas tepat di ujung busur ayunan (pose menyendok sudah sampai
+    // ujung sapuannya): percikan gel membentuk kipas kecil yang
+    // mengembang sebentar lalu jatuh dan menguap (visual saja).
+    if (!bySpecial && sim.slashT >= 0.45) {
+      sim.fanFx.push({ x: b.x, z: b.z, t: 0, mother: b.variant === 'mother' });
+      if (sim.fanFx.length > 4) sim.fanFx.splice(0, sim.fanFx.length - 4);
+    }
+    // Lima tebasan beruntun tanpa meleset: boss frustrasi ringan
+    // sebentar (dahi mengerut, pipi mengempis), visual saja.
+    if (!bySpecial) {
+      sim.slashStreak5 += 1;
+      if (sim.slashStreak5 >= 5) { sim.slashStreak5 = 0; sim.bossFrustratedT = 1.15; }
+    }
     // Tiga tebasan beruntun tanpa meleset: sekop berkilau hijau
     // pudar sebentar (visual saja, tanpa bonus apa pun).
     if (!bySpecial) {
@@ -528,8 +513,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     if (!bySpecial) sim.bossBlinkT = 0.3; // tersentak: kedua mata berkedip cepat sekali
     sim.hitFlashT = Math.max(sim.hitFlashT, 0.35);
     sim.gelOnShovelT = 1.4;
-    sim.puddles.push({ x: b.x, z: b.z, t: 0, mother: b.variant === 'mother', poison: b.variant === 'spiked' });
-    if (sim.puddles.length > 8) sim.puddles.splice(0, sim.puddles.length - 8);
     // Bekas pecah di lantai: noda gel samar menumpuk tipis di jalur
     // selama gelombang berjalan, lalu memudar sepenuhnya antar gelombang.
     sim.floorStains.push({ x: b.x, z: b.z + 0.35, t: 0, r: b.variant === 'mother' ? 0.62 : 0.42, mother: b.variant === 'mother', poison: b.variant === 'spiked' });
@@ -541,7 +524,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
         sim.comboCount = 1;
       }
       sim.comboT = 2.2;
-      if (mode === 'bebas' && sim.comboCount === 10) sim.goldNextArmed = true; // gelembung berikutnya berkilau emas saat muncul
+      if (mode === 'bebas' && sim.comboCount === 10) { sim.goldNextArmed = true; sim.combo10HudT = 1.25; } // ikon HUD emas + teks kombo berkilau sebentar // gelembung berikutnya berkilau emas saat muncul
       if (sim.comboCount >= 5) sim.comboFlashT = 0.7; // sekop berkilau emas sebentar
       if (sim.comboCount >= 7) { sim.comboSmileT = 1.3; sim.comboFlashT = 1.0; } // kombo 7+: Raka tersenyum lebar, kilau emas lebih terang
       if (sim.comboCount >= 2) {
@@ -635,7 +618,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           addPower(sim.core, 15);
         } else if (sim.reward) {
           grantReward(sim.core, sim.reward.kind, { x: sim.reward.x, y: 1, z: sim.reward.z });
-          sim.rewardPopFx = { x: sim.reward.x, z: sim.reward.z, t: 0 }; // gelembung mungil di dalamnya pecah satu per satu
           sim.reward = null;
           sim.rewardTimer = nextRewardDelay();
         }
@@ -649,6 +631,8 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           sim.waveEscapes += 1; // penghitung sisa HUD berkurang
           sim.breathEyesT = 0.9; // racun pecah di dekatnya: tahan napas, tutup mata
           if (mode === 'bebas') sim.poisonShovelGlowT = 1.1; // uap racun menempel di sekop sebentar
+          sim.poisonTipTrailT = 0.85; // jejak uap hijau sangat tipis tertinggal di ujung sekop
+          sim.slashStreak5 = 0;
           hurt(true);
           break;
         }
@@ -683,7 +667,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     for (const b of sim.bubbles) {
       if (b.pop === 0) {
         b.pop = 0.001;
-        if (mode === 'bebas' && b.variant === 'spiked' && b.z > 0.4) sim.poisonShovelGlowT = 1.1;
+        if (mode === 'bebas' && b.variant === 'spiked' && b.z > 0.4) { sim.poisonShovelGlowT = 1.1; sim.poisonTipTrailT = 0.85; }
         popped += 1;
         if (mode === 'bebas') {
           scoreSuccess(sim.score, b.variant === 'mother' ? 100 : 50);
@@ -835,7 +819,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     sim.comboSmileT = Math.max(0, sim.comboSmileT - dt);
     sim.scoreMilestoneT = Math.max(0, sim.scoreMilestoneT - dt);
     if (sim.bossBurpT >= 0) { sim.bossBurpT += dt; if (sim.bossBurpT >= 1.5) sim.bossBurpT = -1; }
-    if (sim.rewardPopFx) { sim.rewardPopFx.t += dt; if (sim.rewardPopFx.t >= 1.35) sim.rewardPopFx = null; }
     // Skor melewati kelipatan 1000: teks kecil melayang di atas arena.
     const milestone = Math.floor(sim.score.score / 1000);
     if (milestone > sim.lastScoreMilestone) {
@@ -856,6 +839,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       if (prevSlashT < SLASH_HOLD_END && sim.slashT >= SLASH_HOLD_END && !sim.slashConnected) {
         // Tebasan meleset tidak menghapus Power-Up yang sudah terkumpul.
         sim.popStreak = 0;
+        sim.slashStreak5 = 0;
         sim.comboCount = 0; sim.comboLane = -9; sim.comboT = 0; // bilah kombo HUD mengosong saat meleset
         sim.missWindT = 0.45;
       }
@@ -889,44 +873,30 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     sim.breathEyesT = Math.max(0, sim.breathEyesT - dt);
     sim.shovelMintGlowT = Math.max(0, sim.shovelMintGlowT - dt);
     sim.poisonWarnT = Math.max(0, sim.poisonWarnT - dt);
+    sim.bossFrustratedT = Math.max(0, sim.bossFrustratedT - dt);
+    sim.combo10HudT = Math.max(0, sim.combo10HudT - dt);
+    sim.cleanLaneT = Math.max(0, sim.cleanLaneT - dt);
+    sim.poisonTipTrailT = Math.max(0, sim.poisonTipTrailT - dt);
+    for (const fx of sim.fanFx) fx.t += dt;
+    sim.fanFx = sim.fanFx.filter((fx) => fx.t < 0.95);
+    for (const hs of sim.heartStains) hs.t += dt;
+    sim.heartStains = sim.heartStains.filter((hs) => hs.t < 3.6);
+    if (sim.rakaSighT >= 0) { sim.rakaSighT += dt; if (sim.rakaSighT >= 1.35) sim.rakaSighT = -1; }
     // Gelombang hampir selesai: boss menghela napas lega dan mengusap
     // dahi sekali dengan tangan gel (sekali per gelombang, timing tetap).
     if (free && sim.wavePops >= sim.waveQuota - 2 && sim.wavePops < sim.waveQuota && sim.bossReliefWave !== sim.wave) {
       sim.bossReliefWave = sim.wave;
       sim.bossReliefT = 0;
     }
+    // Gelombang hampir selesai: Raka menghela napas lega sekali dan
+    // menurunkan sekop sebentar (sekali per gelombang, timing tetap).
+    if (free && sim.wavePops >= sim.waveQuota - 2 && sim.wavePops < sim.waveQuota && sim.rakaSighWave !== sim.wave && sim.slashT < 0) {
+      sim.rakaSighWave = sim.wave;
+      sim.rakaSighT = 0;
+    }
     if (sim.bossReliefT >= 0) { sim.bossReliefT += dt; if (sim.bossReliefT >= 1.5) sim.bossReliefT = -1; }
-    // Boss diam: sesekali meniup gelembung sabun hiasan dari mulut
-    // (bukan gelembung permainan: tanpa hitbox, tanpa skor).
-    if (sim.bossSoapT >= 0) {
-      sim.bossSoapT += dt;
-      if (sim.bossSoapT >= 2.3) { sim.bossSoapT = -1; sim.bossSoapCooldown = 5 + Math.random() * 3; }
-    } else if (sim.pending === null) {
-      sim.bossSoapCooldown -= dt;
-      if (sim.bossSoapCooldown <= 0) sim.bossSoapT = 0;
-    }
-    // Tetesan gel langit-langit sesekali jatuh tepat ke kepala boss.
-    if (sim.bossDripT >= 0) {
-      sim.bossDripT += dt;
-      if (sim.bossDripT >= 1.6) { sim.bossDripT = -1; sim.bossDripCooldown = 6 + Math.random() * 4; }
-    } else {
-      sim.bossDripCooldown -= dt;
-      if (sim.bossDripCooldown <= 0) sim.bossDripT = 0;
-    }
-    for (const wm of sim.wetMarks) wm.t += dt;
-    sim.wetMarks = sim.wetMarks.filter((wm) => wm.t < 1.7);
-    for (const fp of sim.footprints) fp.t += dt;
-    sim.footprints = sim.footprints.filter((fp) => fp.t < 1.8);
     for (const st of sim.floorStains) st.t += dt;
     if (!free) sim.floorStains = sim.floorStains.filter((st) => st.t < 14); // mode cerita tanpa gelombang: memudar pelan sendiri
-    for (const pd of sim.puddles) pd.t += dt;
-    // Genangan yang selesai menguap meninggalkan kilau basah samar di
-    // lantai sebentar sebelum hilang sepenuhnya.
-    for (const pd of sim.puddles) {
-      if (pd.t >= puddleLife(pd, free)) sim.wetMarks.push({ x: pd.x, z: pd.z, t: 0, mother: pd.mother });
-    }
-    if (sim.wetMarks.length > 8) sim.wetMarks.splice(0, sim.wetMarks.length - 8);
-    sim.puddles = sim.puddles.filter((pd) => pd.t < puddleLife(pd, free));
     for (const e of sim.effects) e.t += dt;
     sim.effects = sim.effects.filter((e) => e.t < 1.4);
 
@@ -940,20 +910,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       // sekali di tangan sebagai gaya (visual saja).
       if (sim.t - sim.lastLaneChangeT <= 0.7) sim.shovelSpinT = 0.55;
       sim.lastLaneChangeT = sim.t;
-    }
-    if (sim.lane !== prevLane) {
-      // Jejak kaki basah samar tertinggal sebentar di lantai jalur yang
-      // ditinggalkan dan di jalur tujuan, lalu menguap (visual saja).
-      const fromX = LANE_X[prevLane + 1] ?? 0;
-      const toX = LANE_X[sim.lane + 1] ?? 0;
-      const dir = sim.lane > prevLane ? 1 : -1;
-      sim.footprints.push(
-        { x: fromX - 0.16, z: RAKA_Z - 0.28, t: 0, rot: dir * 0.35 },
-        { x: fromX + dir * 0.55, z: RAKA_Z - 0.12, t: -0.14, rot: dir * 0.35 },
-        { x: toX - dir * 0.3, z: RAKA_Z - 0.24, t: -0.26, rot: dir * 0.2 },
-        { x: toX + 0.16, z: RAKA_Z + 0.02, t: -0.36, rot: dir * 0.12 },
-      );
-      if (sim.footprints.length > 12) sim.footprints.splice(0, sim.footprints.length - 12);
     }
     const laneTarget = LANE_X[sim.lane + 1] ?? 0;
     // Geser jalur 0,3 dtk easing masuk-keluar (keputusan rasa pemain):
@@ -1031,24 +987,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       // (visual saja, kecepatan dan timing gelembung tetap).
       b.pulsePhase += dt * 1.8 * (1 + Math.max(0, Math.min(1, (b.z - SPAWN_Z) / (RAKA_Z - SPAWN_Z))) ** 2 * 1.7);
       if (b.goldT && b.goldT > 0) b.goldT = Math.max(0, b.goldT - dt);
-      if (b.dripHitT && b.dripHitT > 0) b.dripHitT = Math.max(0, b.dripHitT - dt);
-      // Tetesan gel langit-langit jatuh tepat di atas gelembung yang
-      // sedang melayang: gelembung bergoyang dan meregang sesaat.
-      if (!b.dripHitT) {
-        const prog = Math.max(0, Math.min(1, (b.z - SPAWN_Z) / (RAKA_Z - SPAWN_Z)));
-        const topY = 1.05 + Math.max(0, 1 - prog / 0.18) * 1.0 + 0.55;
-        CEILING_DRIPS.forEach(([dx, dz], di) => {
-          if (b.dripHitT) return;
-          if (Math.abs(dx - b.x) > 0.5 || Math.abs(dz - b.z) > 0.55) return;
-          const cyc = (sim.phase * (0.13 + di * 0.014) + di * 0.23) % 1;
-          if (cyc >= 0.58) return;
-          const fall01 = Math.min(1, cyc / 0.58);
-          const dripY = 6.15 - fall01 * fall01 * 5.92;
-          if (Math.abs(dripY - topY) < 0.38) b.dripHitT = 0.5;
-        });
-      }
-      // Gelembung beracun mendekat: Raka menutup hidung sebentar
-      // dengan lengan (sekali per gelembung, murni visual).
       // Gelembung beracun mendekati ujung jalur: pengumuman
       // HATI-HATI, RACUN! sekali per gelembung beracun.
       if (b.variant === 'spiked' && b.z > 0.9 && !b.poisonWarned) {
@@ -1065,12 +1003,16 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
         b.pop = 0.001;
         b.escaped = true; // memercik di ujung lantai + noda gel kecil
         sim.waveEscapes += 1; // penghitung sisa HUD berkurang tiap gelembung lolos
+        sim.waveEscapeOnly += 1; // khusus penentu pengumuman JALUR BERSIH
+        sim.slashStreak5 = 0;
+        // Percikan lolos meninggalkan noda gel kecil berbentuk hati
+        // di lantai yang memudar perlahan (visual saja).
+        sim.heartStains.push({ x: Math.max(-3.35, Math.min(3.35, b.x)), z: RAKA_Z + 0.02, t: 0, mother: b.variant === 'mother', poison: b.variant === 'spiked' });
+        if (sim.heartStains.length > 6) sim.heartStains.splice(0, sim.heartStains.length - 6);
         if (b.variant === 'spiked' && Math.abs(b.x - sim.rakaX) < 2.6) sim.breathEyesT = 0.9;
         sim.bossLaughT = 0.95; // boss bergoyang seperti tertawa sebentar
         sim.bossNodT = 0.9; // boss menoleh ke arahnya dan mengangguk kecil puas
         sim.bossNodDir = Math.sign(b.x);
-        sim.puddles.push({ x: b.x, z: b.z, t: 0, mother: b.variant === 'mother', escape: true, poison: b.variant === 'spiked' });
-        if (sim.puddles.length > 8) sim.puddles.splice(0, sim.puddles.length - 8);
         sim.floorStains.push({ x: b.x, z: RAKA_Z + 0.1, t: 0, r: b.variant === 'mother' ? 0.55 : 0.38, mother: b.variant === 'mother', poison: b.variant === 'spiked' });
         if (sim.floorStains.length > 26) sim.floorStains.splice(0, sim.floorStains.length - 26);
         sim.comboCount = 0; sim.comboLane = -9; sim.comboT = 0; // bilah kombo HUD mengosong saat gelembung lolos
@@ -1121,7 +1063,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
       if (sim.reward.z >= RAKA_Z + 0.2) {
         if (Math.abs(sim.reward.x - sim.rakaX) < 0.9) {
           grantReward(sim.core, sim.reward.kind, { x: sim.reward.x, y: 1, z: sim.reward.z });
-          sim.rewardPopFx = { x: sim.reward.x, z: sim.reward.z, t: 0 };
         }
         sim.reward = null;
         sim.rewardTimer = nextRewardDelay();
@@ -1130,6 +1071,10 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
 
     // Gelombang mode bebas.
     if (free && sim.wavePops >= sim.waveQuota) {
+      // Satu gelombang selesai tanpa satu pun gelembung lolos:
+      // pengumuman JALUR BERSIH! sekali untuk gelombang itu.
+      if (sim.waveEscapeOnly === 0) sim.cleanLaneT = 1.9;
+      sim.waveEscapeOnly = 0;
       const bonus = 150 * sim.wave;
       sim.score.score += bonus * rewardScoreMultiplier(sim.core);
       sim.wave += 1;
@@ -1293,13 +1238,16 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
     ? Math.sin(clamp01(1 - sim.bossNodT / 0.9) * Math.PI)
     : 0;
   const comboSmile01 = Math.max(clamp01(sim.comboSmileT / 1.3), celebrate01);
+  // Helaan lega Raka antar gelombang: sekop turun sebentar (di bawah).
+  const rakaSigh01 = sim.rakaSighT >= 0 && sim.slashT < 0 && sim.status === 'playing'
+    ? Math.sin(clamp01(sim.rakaSighT / 1.35) * Math.PI) : 0;
+  const bossFrustrated01 = sim.bossFrustratedT > 0 && sim.status === 'playing'
+    ? Math.sin(clamp01(1 - sim.bossFrustratedT / 1.15) * Math.PI) : 0;
+  const combo10Hud01 = clamp01(sim.combo10HudT / 1.25);
+  const poisonTip01 = clamp01(sim.poisonTipTrailT / 0.85);
   const goldStrong = sim.comboCount >= 7 && sim.comboT > 0 ? 1.7 : 1; // kilau emas lebih terang di kombo 7+
   // Lidah gel boss: sesekali menjulur saat diam; bergetar sebentar
   // sesudah gelembungnya ditebas (bossReact01).
-  const tongueCycle = (sim.phase % 5.4) / 5.4;
-  const tongueIdle01 = bossIdleTongue(sim) ? Math.sin(clamp01(tongueCycle / 0.22) * Math.PI) : 0;
-  const tongue01 = Math.max(tongueIdle01, bossReact01 * 0.55);
-  const tongueTremble = Math.sin(sim.phase * 46) * 0.09 * bossReact01;
 
   // Fase nyawa rendah HANYA mode cerita: membaca HP boss yang
   // sebenarnya. Intensitas naik halus di bawah 30% HP. Di mode bebas
@@ -1370,8 +1318,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
   // (3) terangkat kembali ke pose istirahat. Waktu & wilayah kena tidak
   // berubah; hanya pose tangannya yang lebih hidup.
   const windup01 = sim.slashT >= 0 && sim.slashT < 0.14 ? Math.sin((sim.slashT / 0.14) * Math.PI) : 0;
-  const scoopPhase01 = sim.slashT >= 0.14 && sim.slashT < SLASH_HOLD_END
-    ? (sim.slashT - 0.14) / (SLASH_HOLD_END - 0.14) : -1;
   // Pindah jalur: kaki menapak dengan lompatan kecil di tengah geseran
   // 0,3 dtk yang sama (kamera + tangan ikut terangkat sesaat).
   const hop01 = sim.moving ? Math.sin(Math.PI * Math.min(1, sim.slide.t)) : 0;
@@ -1387,11 +1333,11 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
   const plant01 = plantCycle >= 0 && plantCycle < 1.2
     ? Math.sin((plantCycle / 1.2) * Math.PI) : 0;
   const scoopRotZ = 1.18 - scoopA * 1.62 - sim.aimDir * scoopA * 0.18 - sim.lean01 * 0.15
-    - windup01 * 0.22 + rest01 * 0.38 - celebrate01 * 0.62 + plant01 * 0.3;
+    - windup01 * 0.22 + rest01 * 0.38 - celebrate01 * 0.62 + plant01 * 0.3 + rakaSigh01 * 0.34;
   const scoopHandX = -0.02 - scoopA * 0.11 + sim.aimDir * scoopA * 0.04 - hitRecoil01 * 0.018
     + rest01 * 0.02 + celebrate01 * 0.03;
   const scoopHandY = -0.01 - anticipate01 * 0.028 + scoopA * 0.085 + (breathHold ? 0 : Math.sin(sim.phase * 2.1) * 0.006) - hitRecoil01 * 0.022
-    + windup01 * 0.045 + hop01 * 0.02 - rest01 * 0.06 + celebrate01 * 0.15 - plant01 * 0.055;
+    + windup01 * 0.045 + hop01 * 0.02 - rest01 * 0.06 + celebrate01 * 0.15 - plant01 * 0.055 - rakaSigh01 * 0.055;
   // Putaran gaya sekop sesudah dua pindah jalur cepat (sekali, visual).
   const shovelSpinAngle = sim.shovelSpinT > 0
     ? smooth01(1 - sim.shovelSpinT / 0.55) * Math.PI * 2
@@ -1413,9 +1359,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
   const bossIdle = sim.pending === null && sim.status === 'playing' && !defeatActive;
   const bossBreath = bossIdle ? Math.sin(sim.phase * (enraged ? 2.6 : 1.5)) : 0;
   // Kombo beruntun: kilau jalur aktif dari putih keemasan ke emas terang.
-  const comboGlow01 = sim.comboT > 0 ? clamp01((sim.comboCount - 1) / 6) : 0;
-  const comboGlowColor = mixHex('#fff3c4', '#ffd60a', comboGlow01);
-  const comboRingColor = mixHex('#fef9c3', '#f59e0b', comboGlow01);
   // Seka keringat di ruang kamera, dijepit ke bingkai aman HP/tablet
   // (rumus viewmodel yang sama dengan FirstPersonView).
   const wipe01 = sim.wipeT >= 0 && sim.status === 'playing' ? clamp01(sim.wipeT / 1.15) : -1;
@@ -1426,14 +1369,11 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
   const vmX = Math.min(0.34, camHalfW * 0.68);
   const vmY = -camHalfH * 0.88;
   const vmScale = camAspect < 0.75 ? 0.82 : 1;
-  // Detail putaran 46 (visual saja): usapan dahi lega boss, gelembung
-  // sabun hiasan, tetesan ke kepala boss, reaksi tahan napas Raka,
+  // Detail visual saja: usapan dahi lega boss, reaksi tahan napas Raka,
   // kilau hijau pudar sekop, sekop ditancapkan saat diam lama, dan
   // penghitung gelembung tersisa gelombang ini untuk HUD.
   const relief01 = sim.bossReliefT >= 0 && sim.status === 'playing'
     ? Math.sin(clamp01(sim.bossReliefT / 1.5) * Math.PI) : 0;
-  const dripShake01 = sim.bossDripT >= 0.85 && sim.status === 'playing'
-    ? Math.sin(clamp01((sim.bossDripT - 0.85) / 0.75) * Math.PI) : 0;
   const breathEyes01 = sim.breathEyesT > 0 && sim.status === 'playing'
     ? Math.sin(clamp01(1 - sim.breathEyesT / 0.9) * Math.PI) : 0;
   const chestHold = breathHold || breathEyes01 > 0.03;
@@ -1468,30 +1408,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           </mesh>
         );
       })}
-      {/* Kilau samar jalur aktif tepat di depan Raka: mengikuti posisi
-          meluncurnya supaya jalur yang bisa dipukul langsung terbaca,
-          tanpa menutupi warna aman/bahaya di permukaan jalur. */}
-      <group position={[sim.rakaX, 0.1, 1.18]}>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.45, 1]}>
-          <circleGeometry args={[1.08, 36]} />
-          <meshBasicMaterial
-            color={comboGlowColor}
-            transparent
-            opacity={0.1 + comboGlow01 * 0.16 + Math.sin(sim.phase * 3.2) * 0.025}
-            depthWrite={false}
-          />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.5, 1]}>
-          <ringGeometry args={[0.78, 0.92, 36]} />
-          <meshBasicMaterial
-            color={comboRingColor}
-            transparent
-            opacity={0.2 + comboGlow01 * 0.45 + Math.sin(sim.phase * 3.2) * 0.05}
-            side={2}
-            depthWrite={false}
-          />
-        </mesh>
-      </group>
+      
       {/* Garis tepi jalur menyala halus */}
       {[-3.75, -1.25, 1.25, 3.75].map((x, i) => (
         <mesh key={i} position={[x, 0.095, LANE_CENTER_Z]}>
@@ -1499,14 +1416,8 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           <meshBasicMaterial color={i === 0 || i === 3 ? '#a3e635' : '#fef9c3'} transparent opacity={0.82} />
         </mesh>
       ))}
-      {/* Penanda jarak di lantai */}
-      {[-19, -15, -11, -7, -3, 1].map((z, i) => (
-        <mesh key={i} position={[0, 0.092, z]}>
-          <boxGeometry args={[7.5, 0.014, 0.06]} />
-          <meshBasicMaterial color="#ecfccb" transparent opacity={0.3} depthWrite={false} />
-        </mesh>
-      ))}
-      {/* Penanda jalur aktif pemain: bingkai kuning + chevron di dekat sabit */}
+      
+      {/* Penanda jalur aktif pemain: bingkai kuning di tepi jalur */}
       {[-1.18, 1.18].map((dx, i) => (
         <mesh key={i} position={[(LANE_X[sim.lane + 1] ?? 0) + dx, 0.105, LANE_CENTER_Z]}>
           <boxGeometry args={[0.09 + laneWarn01 * 0.07, 0.02, LANE_LENGTH]} />
@@ -1520,269 +1431,10 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           />
         </mesh>
       ))}
-      {[0, 1].map((row) => (
-        <group key={row} position={[(LANE_X[sim.lane + 1] ?? 0), 0.115, 2.28 - row * 0.42]}>
-          {[-1, 1].map((side) => (
-            <mesh key={side} position={[side * 0.19, 0, 0]} rotation={[0, side * 0.62, 0]}>
-              <boxGeometry args={[0.42, 0.025, 0.09]} />
-              <meshBasicMaterial color="#fde047" transparent opacity={0.95} depthWrite={false} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-      {/* Chevron hijau jalur aman bila berbeda dari jalur aktif */}
-      {safeLane !== sim.lane + 1 && (
-        <group position={[(LANE_X[safeLane] ?? 0), 0.112, 1.72]}>
-          {[-1, 1].map((side) => (
-            <mesh key={side} position={[side * 0.19, 0, 0]} rotation={[0, side * 0.62, 0]}>
-              <boxGeometry args={[0.42, 0.025, 0.09]} />
-              <meshBasicMaterial color="#4ade80" transparent opacity={0.95} depthWrite={false} />
-            </mesh>
-          ))}
-        </group>
-      )}
-      {/* Dekorasi rawa di luar jalur: alang-alang, akar bakau, teratai */}
-      {[-20, -16.5, -13, -9.5, -6, -2.5, 0.5].map((z, i) => (
-        <group key={i}>
-          {[-4.35, 4.35].map((x, side) => (
-            <group key={side} position={[x, 0, z + (side === 0 ? 0 : 0.35)]}>
-              {[-0.13, 0, 0.13].map((dx, k) => (
-                <mesh key={k} position={[dx, 0.34, 0]} rotation={[0, 0, dx * 1.5]} castShadow>
-                  <coneGeometry args={[0.045, 0.68 + ((i + k) % 3) * 0.12, 5]} />
-                  <meshStandardMaterial color={k === 1 ? '#65a30d' : '#3f6212'} roughness={1} />
-                </mesh>
-              ))}
-              <mesh position={[side === 0 ? -0.18 : 0.18, 0.2, 0.12]} rotation={[0.35, 0, side === 0 ? 0.55 : -0.55]} castShadow>
-                <cylinderGeometry args={[0.035, 0.06, 0.55, 6]} />
-                <meshStandardMaterial color="#44403c" roughness={1} />
-              </mesh>
-            </group>
-          ))}
-          <mesh position={[i % 2 ? -4.1 : 4.1, 0.09, z + 0.65]} rotation={[-Math.PI / 2, 0, i]}>
-            <circleGeometry args={[0.24, 18]} />
-            <meshStandardMaterial color="#16a34a" roughness={0.7} />
-          </mesh>
-        </group>
-      ))}
-      {/* Tetesan gel sesekali dari langit-langit arena: jatuh, membentuk
-          genangan mungil, lalu menguap tanpa memengaruhi permainan. */}
-      {CEILING_DRIPS.map(([dx = 0, dz = 0], i) => {
-        const cyc = (sim.phase * (0.13 + i * 0.014) + i * 0.23) % 1;
-        const fall01 = Math.min(1, cyc / 0.58);
-        const puddle01 = Math.max(0, Math.min(1, (cyc - 0.56) / 0.42));
-        return (
-          <group key={`ceiling-drip-${i}`}>
-            {cyc < 0.58 && (
-              <mesh
-                position={[dx, 6.15 - fall01 * fall01 * 5.92, dz]}
-                scale={[0.72, 1.15 + fall01 * 0.9, 0.72]}
-              >
-                <sphereGeometry args={[0.075, 10, 8]} />
-                <meshBasicMaterial color="#86efac" transparent opacity={0.72} depthWrite={false} />
-              </mesh>
-            )}
-            {cyc >= 0.54 && (
-              <group position={[dx, 0.116, dz]}>
-                <mesh rotation={[-Math.PI / 2, 0, i]} scale={[1, 1.35, 1]}>
-                  <circleGeometry args={[0.12 + puddle01 * 0.24, 20]} />
-                  <meshBasicMaterial
-                    color="#22c55e"
-                    transparent
-                    opacity={0.34 * (1 - puddle01)}
-                    depthWrite={false}
-                  />
-                </mesh>
-                {puddle01 < 0.38 && (
-                  <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.3, 1]}>
-                    <ringGeometry args={[0.1 + puddle01 * 0.42, 0.14 + puddle01 * 0.46, 22]} />
-                    <meshBasicMaterial
-                      color="#bbf7d0"
-                      transparent
-                      opacity={0.42 * (1 - puddle01 / 0.38)}
-                      side={2}
-                      depthWrite={false}
-                    />
-                  </mesh>
-                )}
-                {/* Genangan mungil tetesan langit-langit memantulkan
-                    kilau pelangi tipis sebelum menguap. */}
-                {['#f9a8d4', '#67e8f9', '#fde68a'].map((rainbow, k) => (
-                  <mesh
-                    key={`drip-rainbow-${k}`}
-                    position={[0, 0.004 + k * 0.002, 0]}
-                    rotation={[-Math.PI / 2, 0, sim.phase * 0.4 + k * 2.1 + i]}
-                    scale={[1, 1.35, 1]}
-                  >
-                    <ringGeometry args={[(0.12 + puddle01 * 0.24) * (0.45 + k * 0.18), (0.12 + puddle01 * 0.24) * (0.58 + k * 0.18), 22, 1, 0, 1.8]} />
-                    <meshBasicMaterial color={rainbow} transparent opacity={0.3 * (1 - puddle01)} side={2} depthWrite={false} />
-                  </mesh>
-                ))}
-              </group>
-            )}
-          </group>
-        );
-      })}
-      {/* Stalaktit gel kecil menggantung di langit-langit arena,
-          bergoyang sangat pelan; tetesan gel jatuh dari ujungnya
-          sesekali dan memercik kecil di lantai. Murni suasana. */}
-      {free && [
-        [-2.8, -16, 1.25],
-        [-1.6, -11, 0.85],
-        [-0.4, -18, 1.4],
-        [0.9, -13, 0.95],
-        [2.2, -9, 0.75],
-        [2.9, -17, 1.2],
-        [-2.2, -7.5, 0.65],
-        [1.7, -19, 1.35],
-      ].map(([sx = 0, sz = 0, len = 1], i) => {
-        const sway = Math.sin(sim.phase * 0.45 + i * 1.7) * 0.045;
-        const dripCyc = (sim.phase * (0.09 + i * 0.011) + i * 0.31) % 1;
-        const tipY = 6.45 - len;
-        const fall01 = clamp01((dripCyc - 0.55) / 0.4);
-        return (
-          <group key={`stalactite-${i}`}>
-            <group position={[sx, 6.45, sz]} rotation={[0, 0, sway]}>
-              <mesh position={[0, -len / 2, 0]} rotation={[Math.PI, 0, 0]}>
-                <coneGeometry args={[0.17 + (i % 3) * 0.035, len, 9]} />
-                <meshStandardMaterial color={i % 2 ? '#15803d' : '#16a34a'} roughness={0.35} transparent opacity={0.88} />
-              </mesh>
-              <mesh position={[0.07, -len * 0.32, 0.05]} rotation={[Math.PI, 0, 0.12]}>
-                <coneGeometry args={[0.09, len * 0.55, 8]} />
-                <meshStandardMaterial color="#4ade80" roughness={0.3} transparent opacity={0.75} />
-              </mesh>
-              {/* Tetesan membesar di ujung sebelum jatuh */}
-              {dripCyc < 0.55 && (
-                <mesh position={[0, -len - 0.04, 0]} scale={[0.75, 1 + dripCyc * 0.9, 0.75]}>
-                  <sphereGeometry args={[0.045 + dripCyc * 0.05, 10, 8]} />
-                  <meshBasicMaterial color="#86efac" transparent opacity={0.85} depthWrite={false} />
-                </mesh>
-              )}
-            </group>
-            {dripCyc >= 0.55 && fall01 < 1 && (
-              <mesh
-                position={[sx + sway * -len, tipY - fall01 * fall01 * (tipY - 0.15), sz]}
-                scale={[0.72, 1.2 + fall01 * 0.9, 0.72]}
-              >
-                <sphereGeometry args={[0.06, 10, 8]} />
-                <meshBasicMaterial color="#86efac" transparent opacity={0.8} depthWrite={false} />
-              </mesh>
-            )}
-            {fall01 >= 0.92 && (
-              <mesh position={[sx, 0.117, sz]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.35, 1]}>
-                <ringGeometry args={[0.06 + (fall01 - 0.92) * 1.6, 0.1 + (fall01 - 0.92) * 1.9, 20]} />
-                <meshBasicMaterial color="#bbf7d0" transparent opacity={0.55 * (1 - (fall01 - 0.92) / 0.08)} side={2} depthWrite={false} />
-              </mesh>
-            )}
-          </group>
-        );
-      })}
-      {/* Lumut di dinding tepi arena: untaian menjuntai bergoyang sangat
-          pelan + bercak lumut di kaki dinding, di luar jalur tebasan. */}
-      {[-4.72, 4.72].map((wx, side) => (
-        <group key={`moss-wall-${side}`}>
-          {[-18.5, -14.5, -10.5, -6.5, -2.5, 1].map((wz, i) => (
-            <group key={`moss-${i}`} position={[wx, 0, wz]}>
-              <mesh position={[0, 0.55, 0]} scale={[0.32, 1.1, 1.5]}>
-                <sphereGeometry args={[0.55, 12, 9]} />
-                <meshStandardMaterial color={i % 2 ? '#365314' : '#3f6212'} roughness={1} />
-              </mesh>
-              {[-0.45, 0, 0.45].map((dz, k) => (
-                <group
-                  key={`strand-${k}`}
-                  position={[side === 0 ? 0.16 : -0.16, 1.55, dz]}
-                  rotation={[0, 0, (side === 0 ? 1 : -1) * (0.05 + Math.sin(sim.phase * 0.55 + i * 1.3 + k * 2.1) * 0.055)]}
-                >
-                  <mesh position={[0, -0.42, 0]}>
-                    <capsuleGeometry args={[0.045, 0.78, 3, 7]} />
-                    <meshStandardMaterial color={k === 1 ? '#65a30d' : '#4d7c0f'} roughness={1} />
-                  </mesh>
-                  <mesh position={[0, -0.88, 0]} scale={[1, 1.35, 1]}>
-                    <sphereGeometry args={[0.055, 8, 7]} />
-                    <meshBasicMaterial color="#86efac" transparent opacity={0.75} depthWrite={false} />
-                  </mesh>
-                </group>
-              ))}
-            </group>
-          ))}
-        </group>
-      ))}
-      {/* Suasana arena: kabut tipis di lantai bergerak sangat pelan dan
-          seberkas cahaya miring dari celah langit-langit jatuh ke
-          lantai, bergeser sangat pelan. Murni suasana. */}
-      {[0, 1, 2, 3, 4].map((i) => (
-        <mesh
-          key={`floor-fog-${i}`}
-          position={[
-            Math.sin(sim.phase * 0.07 + i * 1.9) * 1.5,
-            0.18 + (i % 2) * 0.07,
-            -16 + i * 4.2,
-          ]}
-          scale={[2.3, 0.14, 0.85]}
-        >
-          <sphereGeometry args={[1, 18, 10]} />
-          <meshBasicMaterial color="#dcfce7" transparent opacity={0.07 + (i % 3) * 0.015} depthWrite={false} />
-        </mesh>
-      ))}
-      {(() => {
-        const beamX = Math.sin(sim.phase * 0.05) * 1.1;
-        return (
-          <group>
-            <mesh position={[beamX - 0.95, 3.3, -9]} rotation={[0, 0, 0.3]}>
-              <cylinderGeometry args={[0.32, 1.15, 6.6, 14, 1, true]} />
-              <meshBasicMaterial color="#fef9c3" transparent opacity={0.07} depthWrite={false} side={2} />
-            </mesh>
-            <mesh position={[beamX + 0.15, 0.119, -9]} rotation={[-Math.PI / 2, 0, 0.3]} scale={[1, 1.5, 1]}>
-              <circleGeometry args={[1.05, 26]} />
-              <meshBasicMaterial color="#fef9c3" transparent opacity={0.13} depthWrite={false} />
-            </mesh>
-          </group>
-        );
-      })()}
-      {/* Suasana arena: bayangan awan tipis bergerak sangat pelan di
-          atas lantai arena, dan lumut dinding sesekali meneteskan
-          tetesan gel kecil yang jatuh membentuk riak mungil. */}
-      <mesh
-        position={[Math.sin(sim.phase * 0.045) * 2.2, 0.121, -8 + Math.sin(sim.phase * 0.03) * 3.2]}
-        rotation={[-Math.PI / 2, 0, 0.4]}
-        scale={[1.5, 1, 1]}
-      >
-        <circleGeometry args={[2.3, 30]} />
-        <meshBasicMaterial color="#052e16" transparent opacity={0.1} depthWrite={false} />
-      </mesh>
-      <mesh
-        position={[Math.sin(sim.phase * 0.045) * 2.2 + 1.5, 0.122, -8.7 + Math.sin(sim.phase * 0.03) * 3.2]}
-        rotation={[-Math.PI / 2, 0, 0.4]}
-        scale={[1.4, 1, 1]}
-      >
-        <circleGeometry args={[1.45, 26]} />
-        <meshBasicMaterial color="#052e16" transparent opacity={0.09} depthWrite={false} />
-      </mesh>
-      {[[-4.45, -12.5], [4.45, -8.5], [-4.45, -4.5], [4.45, -15.5]].map(([mx = 0, mz = 0], i) => {
-        const cyc = (sim.phase * (0.11 + i * 0.017) + i * 0.29) % 1;
-        const fall01 = clamp01((cyc - 0.5) / 0.38);
-        return (
-          <group key={`moss-drip-${i}`}>
-            {cyc < 0.5 && (
-              <mesh position={[mx, 0.72, mz]} scale={[0.75, 1 + cyc * 0.8, 0.75]}>
-                <sphereGeometry args={[0.035 + cyc * 0.045, 9, 7]} />
-                <meshBasicMaterial color="#86efac" transparent opacity={0.85} depthWrite={false} />
-              </mesh>
-            )}
-            {cyc >= 0.5 && fall01 < 1 && (
-              <mesh position={[mx, 0.72 - fall01 * fall01 * 0.58, mz]} scale={[0.72, 1.25 + fall01 * 0.7, 0.72]}>
-                <sphereGeometry args={[0.045, 9, 7]} />
-                <meshBasicMaterial color="#86efac" transparent opacity={0.85} depthWrite={false} />
-              </mesh>
-            )}
-            {fall01 >= 0.9 && (
-              <mesh position={[mx, 0.12, mz]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.35, 1]}>
-                <ringGeometry args={[0.05 + (fall01 - 0.9) * 1.1, 0.09 + (fall01 - 0.9) * 1.35, 20]} />
-                <meshBasicMaterial color="#bbf7d0" transparent opacity={0.6 * (1 - (fall01 - 0.9) / 0.1)} side={2} depthWrite={false} />
-              </mesh>
-            )}
-          </group>
-        );
-      })}
+      
+      
+      
+      
       {/* Boss raksasa sebagai latar hidup paling belakang arena */}
       <group
         position={[
@@ -1796,10 +1448,8 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
         rotation={[
           telegraph01 * 0.055 + bossNod01 * 0.045,
           // Gelembung lolos: boss menoleh ke arah jalurnya sebentar.
-          // Tetesan kena kepala: boss menggeleng kecil sekali.
-          sim.bossNodDir * bossNod01 * 0.13 + Math.sin(sim.phase * 30) * 0.05 * dripShake01,
+          sim.bossNodDir * bossNod01 * 0.13,
           Math.sin(sim.phase * 22) * 0.035 * bossReact01 + deflate01 * 0.05
-            + Math.sin(sim.phase * 26) * 0.02 * dripShake01
             + Math.sin(sim.phase * 17) * 0.032 * bossLaugh01
             + Math.sin(sim.phase * 41) * 0.012 * bossTremble01,
         ]}
@@ -2023,76 +1673,29 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             </group>
           );
         })()}
-        {/* Boss diam: meniup satu gelembung sabun kecil dari mulut
-            yang melayang naik pelan lalu pecah dengan kilau tipis.
-            Murni hiasan: bukan gelembung permainan, tanpa hitbox,
-            tanpa skor. */}
-        {sim.bossSoapT >= 0 && !defeatActive && (() => {
-          const st = sim.bossSoapT;
-          const rise01 = clamp01(st / 1.9);
-          const sx = Math.sin(st * 2.2) * 0.22;
-          const sy = 2.15 + rise01 * 1.55;
-          const sz = BOSS_Z + 4.15 + rise01 * 0.55;
-          return st < 1.9 ? (
-            <group position={[sx, sy, sz]}>
-              <mesh>
-                <sphereGeometry args={[0.11 + rise01 * 0.17, 16, 12]} />
-                <meshBasicMaterial color="#e0f2fe" transparent opacity={0.42} depthWrite={false} />
-              </mesh>
-              <mesh position={[-0.07, 0.09, 0.16]}>
-                <sphereGeometry args={[0.045 + rise01 * 0.04, 10, 8]} />
-                <meshBasicMaterial color="#ffffff" transparent opacity={0.9} depthWrite={false} />
-              </mesh>
-              <mesh rotation={[Math.PI / 2.5, sim.phase * 1.2, 0]}>
-                <torusGeometry args={[0.12 + rise01 * 0.18, 0.012, 6, 26]} />
-                <meshBasicMaterial color="#f9a8d4" transparent opacity={0.55} depthWrite={false} />
-              </mesh>
-            </group>
-          ) : (
-            <group position={[sx, sy, sz]}>
-              <mesh>
-                <torusGeometry args={[0.24 + (st - 1.9) * 0.8, 0.016, 6, 26]} />
-                <meshBasicMaterial color="#e0f2fe" transparent opacity={0.8 * (1 - (st - 1.9) / 0.4)} depthWrite={false} />
-              </mesh>
-              {[0, Math.PI / 2].map((rot, k) => (
-                <mesh key={`soap-spark-${k}`} rotation={[0, 0, rot + st * 2]}>
-                  <boxGeometry args={[0.34, 0.02, 0.008]} />
-                  <meshBasicMaterial color="#ffffff" transparent opacity={0.85 * (1 - (st - 1.9) / 0.4)} depthWrite={false} />
+        {/* Lima tebasan beruntun tanpa meleset: boss frustrasi ringan —
+            dahi mengerut (alis miring ke dalam) dan pipi mengempis
+            sedikit sebentar, lalu mengembang lagi seperti biasa. */}
+        {bossFrustrated01 > 0.03 && !defeatActive && (
+          <group>
+            {[-1, 1].map((side) => (
+              <group key={`frustrated-${side}`}>
+                <mesh
+                  position={[side * 1.38, 4.98 - bossFrustrated01 * 0.1, BOSS_Z + 3.9]}
+                  rotation={[0, 0, side * (0.18 + bossFrustrated01 * 0.42)]}
+                >
+                  <boxGeometry args={[1.05, 0.15, 0.1]} />
+                  <meshBasicMaterial color="#14532d" transparent opacity={0.95 * bossFrustrated01} depthWrite={false} />
                 </mesh>
-              ))}
-            </group>
-          );
-        })()}
-        {/* Mulut terbuka tertawa sebentar saat gelembung lolos ke ujung */}
-        {bossLaugh01 > 0.03 && !defeatActive && telegraph01 <= 0.02 && (
-          <group position={[0, 2.05, BOSS_Z + 3.95]}>
-            <mesh scale={[0.85, 0.3 + bossLaugh01 * 0.42, 0.16]}>
-              <sphereGeometry args={[1, 22, 14]} />
-              <meshBasicMaterial color="#052e16" transparent opacity={0.92} depthWrite={false} />
-            </mesh>
-            <mesh position={[0, -0.12 - bossLaugh01 * 0.14, 0.08]} scale={[0.5, 0.16, 0.1]}>
-              <sphereGeometry args={[1, 16, 10]} />
-              <meshBasicMaterial color="#f472b6" transparent opacity={0.85} depthWrite={false} />
-            </mesh>
-          </group>
-        )}
-        {/* Lidah gel pendek: sesekali menjulur saat boss diam lalu
-            ditarik kembali; bergetar sebentar saat gelembung ditebas. */}
-        {tongue01 > 0.03 && !defeatActive && telegraph01 <= 0.02 && (
-          <group position={[tongueTremble, 1.92, BOSS_Z + 3.95]} rotation={[0.5 - tongue01 * 0.35, 0, tongueTremble * 1.6]}>
-            <mesh position={[0, -0.28 * tongue01, 0.3 * tongue01]} scale={[0.55, 1, 0.32]}>
-              <capsuleGeometry args={[0.34, 0.55 * tongue01, 4, 12]} />
-              <meshBasicMaterial color="#f472b6" transparent opacity={0.92} depthWrite={false} />
-            </mesh>
-            <mesh position={[0, -0.62 * tongue01, 0.52 * tongue01]} scale={[1, 0.7, 0.6]}>
-              <sphereGeometry args={[0.2, 12, 9]} />
-              <meshBasicMaterial color="#f9a8d4" transparent opacity={0.95} depthWrite={false} />
-            </mesh>
-            {/* Lapisan gel hijau tipis di atas lidah */}
-            <mesh position={[0, -0.3 * tongue01 + 0.1, 0.34 * tongue01]} scale={[0.5, 0.9, 0.3]}>
-              <capsuleGeometry args={[0.3, 0.45 * tongue01, 4, 10]} />
-              <meshBasicMaterial color="#4ade80" transparent opacity={0.35} depthWrite={false} />
-            </mesh>
+                <mesh
+                  position={[side * (2.12 - bossFrustrated01 * 0.34), 2.52 + bossFrustrated01 * 0.1, BOSS_Z + 3.42]}
+                  scale={[0.72 - bossFrustrated01 * 0.3, 0.58 - bossFrustrated01 * 0.24, 0.5]}
+                >
+                  <sphereGeometry args={[0.62, 18, 13]} />
+                  <meshBasicMaterial color="#16a34a" transparent opacity={0.55 * bossFrustrated01} depthWrite={false} />
+                </mesh>
+              </group>
+            ))}
           </group>
         )}
         {/* Di antara gelombang: boss menguap lebar sekali lalu
@@ -2149,33 +1752,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             </group>
           );
         })()}
-        {/* Awal gelombang baru: boss "menelan" satu gelembung kecil
-            (mengecil masuk mulut) lalu bersendawa kecil — gelembung
-            mungil keluar dari mulut dan pecah di udara. Visual saja. */}
-        {sim.bossBurpT >= 0 && !defeatActive && (() => {
-          const bt = sim.bossBurpT;
-          if (bt < 0.65) {
-            const k = bt / 0.65; // gelembung kecil tersedot masuk mulut
-            return (
-              <mesh position={[0.7 * (1 - k), 2.7 - k * 0.45, BOSS_Z + 4.9 - k * 0.85]}>
-                <sphereGeometry args={[0.34 * (1 - k * 0.75), 14, 11]} />
-                <meshBasicMaterial color="#86efac" transparent opacity={0.75} depthWrite={false} />
-              </mesh>
-            );
-          }
-          const k = (bt - 0.65) / 0.85; // sendawa: gelembung mungil keluar lalu pecah
-          return k < 0.75 ? (
-            <mesh position={[Math.sin(k * 6) * 0.12, 2.25 + k * 0.85, BOSS_Z + 4.15 + k * 0.7]}>
-              <sphereGeometry args={[0.13 + k * 0.16, 13, 10]} />
-              <meshBasicMaterial color="#dcfce7" transparent opacity={0.8} depthWrite={false} />
-            </mesh>
-          ) : (
-            <mesh position={[Math.sin(4.5) * 0.12, 2.25 + 0.75 * 0.85, BOSS_Z + 4.15 + 0.75 * 0.7]}>
-              <torusGeometry args={[0.22 + (k - 0.75) * 0.7, 0.02, 6, 22]} />
-              <meshBasicMaterial color="#dcfce7" transparent opacity={0.75 * (1 - (k - 0.75) / 0.25)} depthWrite={false} />
-            </mesh>
-          );
-        })()}
+        
         {/* Nyawa rendah: kelopak menyipit dan tetes gel berkeringat
             mengalir turun dari dahi boss. */}
         {lowHp01 > 0.02 && !defeatActive && (
@@ -2224,72 +1801,8 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             })}
           </group>
         )}
-        {/* Kedip putih boss saat gelembungnya ditebas */}
-        {bossReact01 > 0 && (
-          <mesh position={[0, 3.2, BOSS_Z + 1.2]}>
-            <sphereGeometry args={[4.6, 20, 16]} />
-            <meshBasicMaterial color="#ffffff" transparent opacity={0.28 * bossReact01} depthWrite={false} />
-          </mesh>
-        )}
+        
       </group>
-      {/* Boss tertawa: tetesan gel kecil menetes dari dagu boss,
-          jatuh dan memercik kecil di lantai. */}
-      {bossLaugh01 > 0.02 && !defeatActive && [0, 1, 2, 3, 4].map((k) => {
-        const lt = (0.95 - sim.bossLaughT - k * 0.13) / 0.62;
-        if (lt < 0 || lt > 1.45) return null;
-        const dx = (k - 2) * 0.34;
-        const dz = BOSS_Z + 4.05 + Math.abs(k - 2) * -0.12;
-        return lt < 1 ? (
-          <mesh key={`laugh-drip-${k}`} position={[dx, 1.5 - lt * lt * 1.36, dz]} scale={[0.75, 1.25 + lt * 0.7, 0.75]}>
-            <sphereGeometry args={[0.075, 10, 8]} />
-            <meshBasicMaterial color="#4ade80" transparent opacity={0.9} depthWrite={false} />
-          </mesh>
-        ) : (
-          <mesh key={`laugh-drip-${k}`} position={[dx, 0.118, dz]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.35, 1]}>
-            <ringGeometry args={[0.05 + (lt - 1) * 0.5, 0.09 + (lt - 1) * 0.58, 20]} />
-            <meshBasicMaterial color="#bbf7d0" transparent opacity={0.7 * (1 - (lt - 1) / 0.45)} side={2} depthWrite={false} />
-          </mesh>
-        );
-      })}
-      {/* Tetesan gel dari langit-langit jatuh tepat ke kepala boss:
-          memercik kecil di kepalanya dan boss menggeleng kecil
-          sekali (rotasi grup boss di atas). Visual saja. */}
-      {sim.bossDripT >= 0 && !defeatActive && (() => {
-        const dt2 = sim.bossDripT;
-        const fall01 = clamp01(dt2 / 0.85);
-        return (
-          <group>
-            {dt2 < 0.85 && (
-              <mesh
-                position={[0.55, 7.3 - fall01 * fall01 * 1.35, BOSS_Z + 3.05]}
-                scale={[0.72, 1.2 + fall01 * 0.9, 0.72]}
-              >
-                <sphereGeometry args={[0.085, 11, 9]} />
-                <meshBasicMaterial color="#86efac" transparent opacity={0.9} depthWrite={false} />
-              </mesh>
-            )}
-            {dt2 >= 0.85 &&
-              [0, 1, 2, 3, 4, 5].map((k) => {
-                const lt = clamp01((dt2 - 0.85) / 0.6);
-                const a = (k / 6) * Math.PI * 2 + 0.4;
-                return (
-                  <mesh
-                    key={`boss-drip-splash-${k}`}
-                    position={[
-                      0.55 + Math.cos(a) * (0.12 + lt * 0.42),
-                      5.98 + Math.sin(lt * Math.PI) * 0.22 - lt * lt * 0.18,
-                      BOSS_Z + 3.05 + Math.sin(a) * (0.1 + lt * 0.3),
-                    ]}
-                    scale={[0.75, 1.3, 0.75]}
-                  >
-                    <sphereGeometry args={[0.055 * (1 - lt * 0.45), 9, 7]} />
-                    <meshBasicMaterial color={k % 2 ? '#bbf7d0' : '#4ade80'} transparent opacity={0.9 * (1 - lt)} depthWrite={false} />
-                  </mesh>
-                );
-              })}
-          </group>
-        );
-      })()}
       {/* Percikan gel kecil memantul balik dari titik tebasan jauh
           menuju wajah boss sebelum diusap bersih. */}
       {sim.faceSplashT >= 0 && sim.faceSplashT < 0.5 && !defeatActive &&
@@ -2387,29 +1900,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
               depthWrite={false}
             />
           </mesh>
-          {/* Uap gel naik selama genangan menguap. */}
-          {Array.from({ length: 9 }, (_, i) => {
-            const cyc = (sim.phase * 0.55 + i * 0.17) % 1;
-            return (
-              <mesh
-                key={`defeat-vapor-${i}`}
-                position={[
-                  Math.sin(i * 2.4) * (0.7 + (i % 3) * 0.75),
-                  0.25 + cyc * 1.15,
-                  BOSS_Z + 2.4 + Math.cos(i * 1.9) * 1.15,
-                ]}
-                scale={[1.3, 0.7, 1]}
-              >
-                <sphereGeometry args={[0.22 + cyc * 0.3, 12, 9]} />
-                <meshBasicMaterial
-                  color="#86efac"
-                  transparent
-                  opacity={0.2 * bossEvap01 * (1 - cyc) * (1 - bossEvap01 * 0.6)}
-                  depthWrite={false}
-                />
-              </mesh>
-            );
-          })}
+          
         </group>
       )}
       {/* Pengumuman racun pertama per gelombang: SafeFloatingText
@@ -2423,30 +1914,8 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           baseHeight={0.85}
         />
       )}
-      {/* Pengumuman gelembung ibu pertama per gelombang: SafeFloatingText
-          menyusut otomatis dan dijepit utuh di bingkai aman HP/tablet. */}
-      {sim.motherAnnounceT > 0 && (
-        <SafeFloatingText
-          text="GELEMBUNG IBU!"
-          color="#f0abfc"
-          position={[0, 2.72, -7]}
-          opacity={clamp01(Math.min((1.9 - sim.motherAnnounceT) / 0.2, sim.motherAnnounceT / 0.4))}
-          baseHeight={0.85}
-        />
-      )}
-      {/* Pengumuman HATI-HATI, RACUN! saat satu gelembung beracun
-          mendekati ujung jalur, sekali per gelembung beracun;
-          SafeFloatingText menyusutkannya otomatis agar muat utuh
-          di bingkai aman HP/tablet. */}
-      {sim.poisonWarnT > 0 && sim.status === 'playing' && (
-        <SafeFloatingText
-          text="HATI-HATI, RACUN!"
-          color="#a3e635"
-          position={[0, 2.95, -6]}
-          opacity={clamp01(Math.min((1.4 - sim.poisonWarnT) / 0.18, sim.poisonWarnT / 0.4))}
-          baseHeight={0.68}
-        />
-      )}
+      
+      
       {/* Pengumuman gelombang: teks kecil melayang sebentar di atas
           arena; SafeFloatingText menyusutkannya otomatis agar muat
           utuh di bingkai aman HP/tablet. */}
@@ -2471,6 +1940,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           baseHeight={0.55}
         />
       )}
+      
       {/* Skor melewati kelipatan 1000: teks kecil melayang sebentar di
           atas arena; SafeFloatingText menyusutkannya otomatis agar
           muat utuh di bingkai aman HP/tablet. */}
@@ -2561,113 +2031,60 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           </group>
         );
       })}
-      {/* Genangan gel sisa pecahan: menguap perlahan, gelembung mungil naik */}
-      {sim.puddles.map((pd, i) => {
-        const life = puddleLife(pd, free);
-        const fade = Math.max(0, 1 - pd.t / life);
-        const r = (free && pd.mother ? (pd.escape ? 0.55 : 0.85) : pd.escape ? 0.3 : pd.mother ? 0.62 : 0.44) * (0.7 + Math.min(1, pd.t * 2) * 0.3);
-        // Mengering: menjelang menguap genangan mengeras sebentar
-        // menjadi lapisan bening berkilau, lalu hilang.
-        const dry01 = free ? smooth01((pd.t - (life - 0.95)) / 0.95) : 0;
-        // Genangan lama sesekali berkilau pelangi tipis sebelum menguap.
-        const sheenCycle = Math.sin(sim.phase * 2.1 + pd.x * 1.7 + pd.z * 0.9);
-        // Genangan besar gelembung ibu berkilau pelangi lebih lama
-        // sebelum menguap; genangan biasa hanya sesekali berkilau.
-        const sheen = pd.mother
-          ? fade * (0.55 + 0.45 * Math.max(0, sheenCycle))
-          : pd.t > 1.4 && sheenCycle > 0.45 ? ((sheenCycle - 0.45) / 0.55) * fade : 0;
+      
+      
+      {/* Gelembung lolos sampai ujung jalur: noda gel kecil berbentuk
+          hati di lantai yang memudar perlahan. */}
+      {sim.heartStains.map((hs, i) => {
+        const fade = clamp01(1 - hs.t / 3.6);
+        const appear = Math.min(1, hs.t * 4);
+        const col = hs.poison ? '#65a30d' : hs.mother ? '#d946ef' : '#22c55e';
         return (
-          <group key={`puddle-${i}`}>
-            <mesh position={[pd.x, 0.1, pd.z]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.35, 1]}>
-              <circleGeometry args={[r, 22]} />
-              {/* Genangan gelembung beracun berwarna hijau pudar. */}
-              <meshBasicMaterial color={pd.poison ? '#a7f3c9' : '#22c55e'} transparent opacity={(pd.poison ? 0.3 : 0.42) * fade * (1 - dry01 * 0.55)} depthWrite={false} />
+          <group key={`heart-stain-${i}`} position={[hs.x, 0.119, hs.z]} rotation={[-Math.PI / 2, 0, Math.PI]} scale={0.85 + appear * 0.3}>
+            {[-1, 1].map((side) => (
+              <mesh key={`heart-lobe-${side}`} position={[side * 0.1, 0.08, 0]}>
+                <circleGeometry args={[0.115, 18]} />
+                <meshBasicMaterial color={col} transparent opacity={0.5 * fade * appear} depthWrite={false} />
+              </mesh>
+            ))}
+            <mesh position={[0, -0.07, 0]} rotation={[0, 0, Math.PI / 4]}>
+              <planeGeometry args={[0.21, 0.21]} />
+              <meshBasicMaterial color={col} transparent opacity={0.5 * fade * appear} depthWrite={false} />
             </mesh>
-            {dry01 > 0.02 && (
-              <group position={[pd.x, 0.108, pd.z]}>
-                <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.35, 1]}>
-                  <circleGeometry args={[r * (1 - dry01 * 0.18), 24]} />
-                  <meshBasicMaterial color="#e0f2fe" transparent opacity={0.5 * Math.sin(dry01 * Math.PI)} depthWrite={false} />
-                </mesh>
-                <mesh rotation={[-Math.PI / 2, 0, sim.phase * 0.8 + i]} scale={[1, 1.35, 1]}>
-                  <ringGeometry args={[r * 0.55, r * 0.68, 26, 1, 0, 2.2]} />
-                  <meshBasicMaterial color="#ffffff" transparent opacity={0.75 * Math.sin(dry01 * Math.PI)} side={2} depthWrite={false} />
-                </mesh>
-                {[0, 1, 2].map((k) => (
-                  <mesh
-                    key={`dry-glint-${k}`}
-                    position={[Math.cos(k * 2.2 + i) * r * 0.45, 0.004, Math.sin(k * 2.2 + i) * r * 0.5]}
-                    rotation={[0, 0, k * 1.1 + sim.phase]}
-                  >
-                    <boxGeometry args={[r * 0.42, 0.008, 0.012]} />
-                    <meshBasicMaterial color="#ffffff" transparent opacity={0.8 * Math.sin(dry01 * Math.PI)} depthWrite={false} />
-                  </mesh>
-                ))}
-              </group>
-            )}
-            {/* Pola wajah senyum samar di genangan sebentar sebelum menguap. */}
-            {pd.t < 1.7 && (
-              <group position={[pd.x, 0.112, pd.z]}>
-                {[-1, 1].map((side) => (
-                  <mesh key={`puddle-eye-${side}`} position={[side * r * 0.34, 0, -r * 0.28]} rotation={[-Math.PI / 2, 0, 0]}>
-                    <circleGeometry args={[r * 0.11, 12]} />
-                    <meshBasicMaterial color="#052e16" transparent opacity={0.4 * fade * (1 - pd.t / 1.7)} depthWrite={false} />
-                  </mesh>
-                ))}
-                <mesh position={[0, 0, r * 0.05]} rotation={[-Math.PI / 2, 0, Math.PI * 1.08]}>
-                  <torusGeometry args={[r * 0.42, r * 0.055, 6, 24, Math.PI * 0.84]} />
-                  <meshBasicMaterial color="#052e16" transparent opacity={0.38 * fade * (1 - pd.t / 1.7)} side={2} depthWrite={false} />
-                </mesh>
-              </group>
-            )}
-            {sheen > 0.02 &&
-              (pd.mother ? ['#f9a8d4', '#67e8f9', '#fde68a', '#c4b5fd'] : ['#f9a8d4', '#67e8f9', '#fde68a']).map((sheenColor, k) => (
-                <mesh
-                  key={`rainbow-${k}`}
-                  position={[pd.x, 0.108 + k * 0.002, pd.z]}
-                  rotation={[-Math.PI / 2, 0, sim.phase * 0.3 + k * 2.1]}
-                  scale={[1, 1.35, 1]}
-                >
-                  <ringGeometry args={[r * (0.42 + k * 0.17), r * (0.55 + k * 0.17), 24, 1, 0, 1.9]} />
-                  <meshBasicMaterial
-                    color={sheenColor}
-                    transparent
-                    opacity={(pd.mother ? 0.5 : 0.34) * sheen}
-                    side={2}
-                    depthWrite={false}
-                  />
-                </mesh>
-              ))}
-            {[0, 1, 2].map((k) => {
-              const cyc = (sim.phase * 0.7 + k * 0.33 + i * 0.21) % 1;
-              return (
-                <mesh
-                  key={k}
-                  position={[pd.x + Math.sin(i * 2 + k * 2.2) * r * 0.55, 0.14 + cyc * 0.34, pd.z + Math.cos(k * 1.8) * r * 0.5]}
-                >
-                  <sphereGeometry args={[0.045 * (1 - cyc * 0.5), 8, 8]} />
-                  <meshBasicMaterial color="#bbf7d0" transparent opacity={0.8 * (1 - cyc) * fade} depthWrite={false} />
-                </mesh>
-              );
-            })}
+            <mesh position={[-0.07, 0.11, 0.001]}>
+              <circleGeometry args={[0.035, 12]} />
+              <meshBasicMaterial color="#ecfccb" transparent opacity={0.55 * fade * appear} depthWrite={false} />
+            </mesh>
           </group>
         );
       })}
-      {/* Kilau basah samar tertinggal di lantai sesudah genangan gel
-          menguap, lalu hilang sepenuhnya. */}
-      {sim.wetMarks.map((wm, i) => {
-        const wmFade = Math.max(0, 1 - wm.t / 1.7);
-        const wr = wm.mother ? 0.72 : 0.42;
+      
+      {/* Ditebas di ujung busur ayunan: percikan gel membentuk kipas
+          kecil yang mengembang sebentar lalu jatuh dan menguap. */}
+      {sim.fanFx.map((fx, i) => {
+        const expand01 = clamp01(fx.t / 0.38);
+        const fall01 = clamp01((fx.t - 0.38) / 0.57);
+        const col = fx.mother ? '#f0abfc' : '#22c55e';
         return (
-          <group key={`wet-mark-${i}`} position={[wm.x, 0.107, wm.z]}>
-            <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.35, 1]}>
-              <circleGeometry args={[wr, 22]} />
-              <meshBasicMaterial color="#d9f99d" transparent opacity={0.2 * wmFade} depthWrite={false} />
-            </mesh>
-            <mesh rotation={[-Math.PI / 2, 0, sim.phase * 0.35 + i]} scale={[1, 1.35, 1]}>
-              <ringGeometry args={[wr * 0.5, wr * 0.66, 24, 1, 0, 2.1]} />
-              <meshBasicMaterial color="#ffffff" transparent opacity={0.42 * wmFade} side={2} depthWrite={false} />
-            </mesh>
+          <group key={`fan-fx-${i}`}>
+            {[-3, -2, -1, 0, 1, 2, 3].map((k) => {
+              const a = k * 0.34;
+              const r = 0.16 + expand01 * 0.62;
+              return (
+                <mesh
+                  key={`fan-drop-${k}`}
+                  position={[
+                    fx.x + Math.sin(a) * r,
+                    1.02 + Math.cos(a) * r * 0.82 - fall01 * fall01 * 0.95,
+                    fx.z + 0.22 + Math.abs(k) * 0.03,
+                  ]}
+                  scale={[0.8, 1.35, 0.8]}
+                >
+                  <sphereGeometry args={[0.055 * (1 - fall01 * 0.45), 10, 8]} />
+                  <meshBasicMaterial color={k === 0 ? '#ecfccb' : col} transparent opacity={0.92 * (1 - fall01)} depthWrite={false} />
+                </mesh>
+              );
+            })}
           </group>
         );
       })}
@@ -2678,29 +2095,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           <meshBasicMaterial color="#d9f99d" transparent opacity={0.4} depthWrite={false} />
         </mesh>
       )}
-      {/* Jejak kaki gel kecil di jalur yang ditinggalkan, cepat memudar */}
-      {sim.footprints.filter((fp) => fp.t >= 0).map((fp, i) => {
-        const fpFade = Math.max(0, 1 - fp.t / 1.8);
-        return (
-          <group key={`footprint-${i}`} position={[fp.x, 0.113, fp.z]} rotation={[0, fp.rot, 0]}>
-            <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[0.72, 1.5, 1]}>
-              <circleGeometry args={[0.13, 16]} />
-              <meshBasicMaterial color="#16a34a" transparent opacity={0.5 * fpFade} depthWrite={false} />
-            </mesh>
-            {/* Kilau basah jejak kaki sebelum menguap. */}
-            <mesh position={[0.02, 0.003, -0.04]} rotation={[-Math.PI / 2, 0, 0.4]} scale={[0.5, 1.15, 1]}>
-              <circleGeometry args={[0.075, 14]} />
-              <meshBasicMaterial color="#e0f2fe" transparent opacity={0.55 * fpFade} depthWrite={false} />
-            </mesh>
-            {[-0.07, 0, 0.07].map((dx, k) => (
-              <mesh key={k} position={[dx, 0.002, -0.2]} rotation={[-Math.PI / 2, 0, 0]}>
-                <circleGeometry args={[0.035, 10]} />
-                <meshBasicMaterial color="#22c55e" transparent opacity={0.5 * fpFade} depthWrite={false} />
-              </mesh>
-            ))}
-          </group>
-        );
-      })}
       {sim.slideDustT > 0 &&
         [0, 1, 2].map((k) => {
           const p01 = 1 - sim.slideDustT / 0.55;
@@ -2764,15 +2158,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
         const shadowR = 0.34 + progress * 0.42;
         const wobbleX = Math.sin(sim.phase * 4 + b.id * 1.7) * 0.025;
         const bubbleY = 1.05 + Math.max(0, 1 - progress / 0.18) * 1.0 + Math.sin(sim.phase * 3 + b.id) * 0.06;
-        // Melayang melewati genangan gel di lantai: bayangan genangan
-        // samar terpantul di bawahnya dan gelembung sedikit membesar
-        // sesaat seperti minum uap (visual saja, timing tetap).
-        const puddleNear = b.pop === 0
-          ? sim.puddles.reduce((best, pd) => {
-              const d = Math.hypot(pd.x - b.x, (pd.z - b.z) * 0.8);
-              return Math.max(best, clamp01(1 - d / 1.15));
-            }, 0)
-          : 0;
         return (
           <group key={b.id}>
             {/* Jejak peringatan berduri sejak berangkat */}
@@ -2782,15 +2167,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 <meshBasicMaterial color="#dc2626" transparent opacity={0.2 + progress * 0.16} depthWrite={false} />
               </mesh>
             )}
-            {/* Bayangan lembut berlapis mengikuti gelembung yang melayang */}
-            <mesh
-              position={[b.x + wobbleX * 0.65, 0.101, b.z + 0.08]}
-              rotation={[-Math.PI / 2, 0, 0]}
-              scale={[1.18, 1.5, 1]}
-            >
-              <circleGeometry args={[shadowR * 1.22, 28]} />
-              <meshBasicMaterial color="#022c22" transparent opacity={0.15 + progress * 0.08} depthWrite={false} />
-            </mesh>
+            
             {/* Bayangan/penanda lantai membesar saat mendekat */}
             <mesh position={[b.x, 0.104, b.z]} rotation={[-Math.PI / 2, 0, 0]}>
               <circleGeometry args={[shadowR, 24]} />
@@ -2800,78 +2177,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
               <ringGeometry args={[shadowR * 0.82, shadowR, 24]} />
               <meshBasicMaterial color={b.variant === 'spiked' ? '#f87171' : '#bef264'} transparent opacity={0.75} side={2} depthWrite={false} />
             </mesh>
-            {puddleNear > 0.05 && (
-              <group position={[b.x + wobbleX * 0.6, 0.119, b.z + 0.12]}>
-                <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.45, 1]}>
-                  <circleGeometry args={[shadowR * 0.92, 26]} />
-                  <meshBasicMaterial
-                    color={b.variant === 'mother' ? '#f0abfc' : '#86efac'}
-                    transparent
-                    opacity={0.34 * puddleNear}
-                    depthWrite={false}
-                  />
-                </mesh>
-                <mesh rotation={[-Math.PI / 2, 0, sim.phase * 0.7 + b.id]} scale={[1, 1.45, 1]}>
-                  <ringGeometry args={[shadowR * 0.55, shadowR * 0.7, 26, 1, 0, 2.2]} />
-                  <meshBasicMaterial color="#ecfccb" transparent opacity={0.55 * puddleNear} side={2} depthWrite={false} />
-                </mesh>
-                {[0, 1].map((k) => {
-                  const cyc = (sim.phase * 1.1 + k * 0.5 + (b.id % 5) * 0.17) % 1;
-                  return (
-                    <mesh
-                      key={`puddle-vapor-${k}`}
-                      position={[Math.sin(sim.phase * 3 + k * 2.2 + b.id) * 0.16, 0.12 + cyc * (bubbleY - 0.35), 0]}
-                      scale={[1.3, 0.7, 1]}
-                    >
-                      <sphereGeometry args={[0.09 + cyc * 0.1, 11, 8]} />
-                      <meshBasicMaterial color="#dcfce7" transparent opacity={0.3 * puddleNear * (1 - cyc)} depthWrite={false} />
-                    </mesh>
-                  );
-                })}
-              </group>
-            )}
-            {/* Riak halus lantai jalur mengikuti posisi gelembung:
-                cincin mengembang tertinggal di belakangnya lalu memudar. */}
-            {b.pop === 0 &&
-              [0, 1, 2].map((k) => {
-                const cyc = (sim.phase * 1.35 + k / 3 + (b.id % 7) * 0.17) % 1;
-                return (
-                  <mesh
-                    key={`lane-ripple-${k}`}
-                    position={[b.x, 0.114, b.z - 0.15 - cyc * 0.85]}
-                    rotation={[-Math.PI / 2, 0, 0]}
-                    scale={[1, 1.55, 1]}
-                  >
-                    <ringGeometry args={[0.22 + cyc * 0.72, 0.27 + cyc * 0.78, 30]} />
-                    <meshBasicMaterial
-                      color={b.variant === 'spiked' ? '#fca5a5' : '#a3e635'}
-                      transparent
-                      opacity={0.34 * (1 - cyc) * (0.45 + progress * 0.55)}
-                      side={2}
-                      depthWrite={false}
-                    />
-                  </mesh>
-                );
-              })}
-            {/* Kilau cahaya: seberkas cahaya dari atas jatuh ke
-                gelembung yang melayang dan memantul ke lantai sebagai
-                titik cahaya kecil yang bergerak mengikuti gelembung. */}
-            {b.pop === 0 && (
-              <group>
-                <mesh position={[b.x + wobbleX - 0.55, bubbleY + 2.1, b.z]} rotation={[0, 0, 0.24]}>
-                  <cylinderGeometry args={[0.07, 0.34, 4.4, 12, 1, true]} />
-                  <meshBasicMaterial color="#fef9c3" transparent opacity={0.1 + progress * 0.06} depthWrite={false} side={2} />
-                </mesh>
-                <mesh position={[b.x + wobbleX + 0.42, 0.116, b.z + 0.3]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.4, 1]}>
-                  <circleGeometry args={[0.2 + progress * 0.12, 20]} />
-                  <meshBasicMaterial color="#fef9c3" transparent opacity={0.34 + progress * 0.2} depthWrite={false} />
-                </mesh>
-                <mesh position={[b.x + wobbleX + 0.42, 0.118, b.z + 0.3]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.4, 1]}>
-                  <circleGeometry args={[0.09 + progress * 0.05, 16]} />
-                  <meshBasicMaterial color="#ffffff" transparent opacity={0.5} depthWrite={false} />
-                </mesh>
-              </group>
-            )}
             {/* Gelembung beracun saat melayang sesekali mengeluarkan
                 gelembung mungil hijau dari permukaannya yang naik lalu pecah. */}
             {b.variant === 'spiked' && b.pop === 0 &&
@@ -2891,39 +2196,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                   </mesh>
                 );
               })}
-            {/* Jejak 2-3 tetes gel: jatuh ke lantai lalu menguap */}
-            {b.pop === 0 &&
-              [0, 1, 2].map((k) => {
-                const cyc = (sim.phase * 1.5 + k / 3 + (b.id % 7) * 0.13) % 1;
-                const dropY = 0.95 - cyc * cyc * 0.82;
-                const dropZ = b.z - 0.3 - k * 0.34 - cyc * 0.25;
-                return (
-                  <group key={k}>
-                    <mesh
-                      position={[b.x + Math.sin(sim.phase * 4 + b.id + k * 2) * 0.08, dropY, dropZ]}
-                      scale={[1, 1 + cyc * 0.7, 1]}
-                    >
-                      <sphereGeometry args={[0.05 * (1 - cyc * 0.45), 8, 8]} />
-                      <meshBasicMaterial
-                        color={b.variant === 'spiked' ? '#c084fc' : '#86efac'}
-                        transparent
-                        opacity={0.65 * (1 - cyc * 0.75)}
-                      />
-                    </mesh>
-                    {cyc > 0.78 && (
-                      <mesh position={[b.x, 0.115, dropZ]} rotation={[-Math.PI / 2, 0, 0]}>
-                        <circleGeometry args={[0.07 + (cyc - 0.78) * 0.5, 14]} />
-                        <meshBasicMaterial
-                          color={b.variant === 'spiked' ? '#a855f7' : '#4ade80'}
-                          transparent
-                          opacity={0.4 * (1 - (cyc - 0.78) / 0.22)}
-                          depthWrite={false}
-                        />
-                      </mesh>
-                    )}
-                  </group>
-                );
-              })}
+            
             {/* Gelembung beracun meninggalkan jejak uap hijau sangat
                 tipis selama melayang menuju pemain. */}
             {b.variant === 'spiked' && b.pop === 0 &&
@@ -2965,8 +2238,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 const ageGrowth = free && b.variant === 'mother'
                   ? 0.82 + progress * 0.42
                   : 0.88 + progress * 0.24;
-                const base = (b.variant === 'mother' ? 2.1 : 2.6) * ageGrowth * lowHpBubbleScale
-                  * (1 + puddleNear * 0.07); // membesar sesaat di atas genangan
+                const base = (b.variant === 'mother' ? 2.1 : 2.6) * ageGrowth * lowHpBubbleScale;
                 // Denyut makin cepat dan terasa saat gelembung sudah
                 // lama melayang; ibu tetap sedikit lebih lambat.
                 // Denyut mengikuti detak boss (fase bersama sejak
@@ -2979,12 +2251,9 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 const speedStretch = 1 + Math.min(0.24, b.speed * 0.02);
                 // Meregang sesaat sebelum pecah, lalu menyusut hilang
                 const popStretch = b.pop > 0 && b.pop < 0.2 ? 1 + Math.sin((b.pop / 0.2) * Math.PI) * 0.35 : 1;
-                // Kena tetesan langit-langit: bergoyang dan meregang sesaat.
-                const drip01 = b.dripHitT ? clamp01(b.dripHitT / 0.5) : 0;
-                const dripWob = Math.sin(sim.phase * 30 + b.id) * 0.09 * drip01;
                 return [
-                  base * (1 + wob + dripWob) * popStretch,
-                  base * (1 - wob * 0.7 + Math.abs(dripWob) * 0.8) / Math.sqrt(popStretch),
+                  base * (1 + wob) * popStretch,
+                  base * (1 - wob * 0.7) / Math.sqrt(popStretch),
                   base * speedStretch * popStretch,
                 ] as [number, number, number];
               })()}
@@ -3009,56 +2278,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                   })}
                 </group>
               )}
-              {/* Kilau pantulan samar sosok Raka (kepala + badan mungil)
-                  di permukaan depan gelembung; makin jelas saat dekat. */}
-              {b.pop === 0 && (
-                <group position={[0.07, -0.02, 0.185]} rotation={[0, 0, Math.sin(sim.phase * 2.2 + b.id) * 0.08]}>
-                  <mesh position={[0, 0.055, 0]}>
-                    <sphereGeometry args={[0.042, 10, 8]} />
-                    <meshBasicMaterial color="#134e4a" transparent opacity={0.14 + progress * 0.2} depthWrite={false} />
-                  </mesh>
-                  <mesh position={[0, -0.045, 0]}>
-                    <capsuleGeometry args={[0.045, 0.075, 3, 8]} />
-                    <meshBasicMaterial color="#134e4a" transparent opacity={0.12 + progress * 0.18} depthWrite={false} />
-                  </mesh>
-                  <mesh position={[0.055, -0.01, 0.012]} rotation={[0, 0, -0.7]}>
-                    <capsuleGeometry args={[0.013, 0.07, 3, 6]} />
-                    <meshBasicMaterial color="#134e4a" transparent opacity={0.12 + progress * 0.16} depthWrite={false} />
-                  </mesh>
-                </group>
-              )}
-              {/* Gelembung ibu: permukaannya memantulkan bayangan boss
-                  samar (kubah + dua mata) saat melayang. */}
-              {b.variant === 'mother' && b.pop === 0 && (
-                <group position={[-0.07, 0.02, 0.165]} rotation={[0, 0, Math.sin(sim.phase * 1.8 + b.id) * 0.06]}>
-                  <mesh scale={[1.3, 0.9, 0.35]}>
-                    <sphereGeometry args={[0.105, 16, 12]} />
-                    <meshBasicMaterial color="#14532d" transparent opacity={0.16 + progress * 0.1} depthWrite={false} />
-                  </mesh>
-                  {[-1, 1].map((side) => (
-                    <mesh key={`mother-boss-eye-${side}`} position={[side * 0.045, 0.025, 0.032]}>
-                      <sphereGeometry args={[0.013, 9, 7]} />
-                      <meshBasicMaterial color="#052e16" transparent opacity={0.35 + progress * 0.2} depthWrite={false} />
-                    </mesh>
-                  ))}
-                  <mesh position={[0, -0.035, 0.032]} rotation={[0, 0, Math.PI * 1.08]}>
-                    <torusGeometry args={[0.04, 0.007, 6, 18, Math.PI * 0.84]} />
-                    <meshBasicMaterial color="#052e16" transparent opacity={0.3 + progress * 0.18} depthWrite={false} />
-                  </mesh>
-                </group>
-              )}
-              {/* Tetesan yang baru mengenainya memercik kecil di atasnya. */}
-              {b.pop === 0 && b.dripHitT !== undefined && b.dripHitT > 0.25 &&
-                [0, 1, 2].map((k) => (
-                  <mesh
-                    key={`drip-hit-splash-${k}`}
-                    position={[(k - 1) * 0.09, 0.24 + Math.sin(clamp01((b.dripHitT ?? 0) / 0.5) * Math.PI) * 0.05, 0.05]}
-                    scale={[0.75, 1.3, 0.75]}
-                  >
-                    <sphereGeometry args={[0.022, 8, 7]} />
-                    <meshBasicMaterial color="#bbf7d0" transparent opacity={0.85} depthWrite={false} />
-                  </mesh>
-                ))}
+              
             </group>
             {/* Kombo 10: gelembung berikutnya berkilau emas sebentar
                 saat muncul dari mulut boss (visual saja). */}
@@ -3130,7 +2350,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
               const color = b.variant === 'mother' ? '#f0abfc' : '#22c55e';
               const isMother = b.variant === 'mother';
               const count = free && isMother ? 34 : isMother ? 26 : 14;
-              const ring2T = clamp01((t - 0.18) / 0.82);
               return (
                 <group>
                   {Array.from({ length: count }, (_, i) => {
@@ -3151,14 +2370,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                     <torusGeometry args={[0.35 + t * (free && isMother ? 2.15 : isMother ? 1.85 : 1.5), free && isMother ? 0.06 : isMother ? 0.05 : 0.035, 8, 36]} />
                     <meshBasicMaterial color={color} transparent opacity={Math.max(0, 0.8 - t)} depthWrite={false} />
                   </mesh>
-                  {/* Gelembung ibu: cincin kejut kedua mengembang
-                      berlapis menyusul cincin pertama. */}
-                  {isMother && ring2T > 0 && (
-                    <mesh position={[b.x, 1.05, b.z + ring2T * 0.6]}>
-                      <torusGeometry args={[0.3 + ring2T * 1.45, 0.035, 8, 36]} />
-                      <meshBasicMaterial color="#f5d0fe" transparent opacity={0.65 * (1 - ring2T)} depthWrite={false} />
-                    </mesh>
-                  )}
+                  
                   {/* Ditebas tepat di tengah jalur: percikan gel
                       membentuk mahkota kecil sesaat sebelum jatuh
                       dan menguap. */}
@@ -3313,21 +2525,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                       </mesh>
                     );
                   })}
-                  {/* Cincin gel rata lantai mengembang sebentar, lalu
-                      pecah menjadi tetesan kecil yang jatuh ke lantai
-                      dan menguap. */}
-                  {t < 0.5 && (
-                    <mesh position={[b.x, 0.12, b.z + 0.35]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.35, 1]}>
-                      <ringGeometry args={[0.3 + t * 1.5, 0.42 + t * 1.62, 34]} />
-                      <meshBasicMaterial
-                        color={color}
-                        transparent
-                        opacity={0.65 * (1 - t / 0.5)}
-                        side={2}
-                        depthWrite={false}
-                      />
-                    </mesh>
-                  )}
+                  
                   {t >= 0.32 &&
                     Array.from({ length: 11 }, (_, i) => {
                       const lt = clamp01((t - 0.32) / 0.68);
@@ -3399,26 +2597,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                         </mesh>
                       );
                     })}
-                  {/* Gelembung beracun saat pecah: uap hijaunya membentuk
-                      wajah kecil tersenyum sebentar lalu menguap. */}
-                  {b.variant === 'spiked' && t < 0.85 && (
-                    <group position={[b.x, 1.15 + t * 0.75, b.z + 0.35]}>
-                      {[-1, 1].map((side) => (
-                        <mesh key={`poison-face-eye-${side}`} position={[side * 0.17, 0.13, 0]} scale={[1.25, 0.75, 0.6]}>
-                          <sphereGeometry args={[0.085, 11, 8]} />
-                          <meshBasicMaterial color="#22c55e" transparent opacity={0.5 * Math.sin(clamp01(t / 0.85) * Math.PI)} depthWrite={false} />
-                        </mesh>
-                      ))}
-                      <mesh position={[0, -0.02, 0]} rotation={[0, 0, Math.PI * 1.08]}>
-                        <torusGeometry args={[0.2, 0.045, 7, 24, Math.PI * 0.84]} />
-                        <meshBasicMaterial color="#4ade80" transparent opacity={0.55 * Math.sin(clamp01(t / 0.85) * Math.PI)} depthWrite={false} />
-                      </mesh>
-                      <mesh position={[0, 0.02, -0.06]} scale={[1.35, 0.95, 0.6]}>
-                        <sphereGeometry args={[0.3, 14, 10]} />
-                        <meshBasicMaterial color="#16a34a" transparent opacity={0.16 * Math.sin(clamp01(t / 0.85) * Math.PI)} depthWrite={false} />
-                      </mesh>
-                    </group>
-                  )}
                   {/* Gelembung beracun: uap hijau naik membentuk awan
                       kecil di atas pecahan lalu hilang. */}
                   {b.variant === 'spiked' &&
@@ -3666,6 +2844,23 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 })}
               </group>
             )}
+            {/* Sekop kena gelembung beracun: ujung sekop meninggalkan
+                jejak uap hijau sangat tipis di udara sesaat sesudah
+                tebasan, tertinggal di belakang ujungnya. */}
+            {poisonTip01 > 0.02 && [0, 1, 2, 3].map((i) => {
+              const trail01 = i / 3;
+              return (
+                <mesh
+                  key={`poison-tip-trail-${i}`}
+                  position={[-0.03 - trail01 * 0.14, 0.47 - trail01 * 0.1 + Math.sin(sim.phase * 6 + i) * 0.012, 0.03 - i * 0.006]}
+                  rotation={[0, 0, -0.65]}
+                  scale={[1.7, 0.55, 0.6]}
+                >
+                  <sphereGeometry args={[0.032 + trail01 * 0.02, 11, 8]} />
+                  <meshBasicMaterial color="#22c55e" transparent opacity={0.3 * poisonTip01 * (1 - trail01 * 0.65)} depthWrite={false} />
+                </mesh>
+              );
+            })}
             {/* Tiga tebasan beruntun tanpa meleset: sekop berkilau
                 hijau pudar sebentar (visual saja). */}
             {mintGlow01 > 0.02 && (
@@ -3689,26 +2884,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                 })}
               </group>
             )}
-            {/* Sekop ditancapkan ke lantai saat diam lama: cincin gel
-                kecil di ujung mata sekop selama tertancap. */}
-            {plant01 > 0.03 && (
-              <group position={[0, 0.47, 0.045]}>
-                <mesh rotation={[Math.PI / 2.4, 0, 0]}>
-                  <torusGeometry args={[0.09 + plant01 * 0.05, 0.012, 6, 24]} />
-                  <meshBasicMaterial color="#86efac" transparent opacity={0.8 * plant01} depthWrite={false} />
-                </mesh>
-                {[0, 1, 2].map((i) => (
-                  <mesh
-                    key={`plant-drop-${i}`}
-                    position={[(i - 1) * 0.07 * plant01, -0.05 - plant01 * 0.05, 0.01]}
-                    scale={[0.75, 1.3, 0.75]}
-                  >
-                    <sphereGeometry args={[0.018, 8, 7]} />
-                    <meshBasicMaterial color="#bbf7d0" transparent opacity={0.85 * plant01} depthWrite={false} />
-                  </mesh>
-                ))}
-              </group>
-            )}
+            
             {/* Pindah jalur: sekop terseret tipis dan berkilau basah
                 sebentar selama meluncur dan sesaat sesudah mendarat. */}
             {free && (sim.moving || sim.slideDustT > 0.25) && (
@@ -3813,28 +2989,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
               <torusGeometry args={[0.27, slashHeld ? 0.011 : 0.008, 8, 40, scoopArcLen]} />
               <meshBasicMaterial color="#a5f3fc" transparent opacity={slashHeld ? 0.95 : 0.6} depthWrite={false} />
             </mesh>
-            <mesh rotation={[0, 0, scoopArcRotZ + 0.12]}>
-              <torusGeometry args={[0.215, 0.007, 8, 36, scoopArcLen * 0.85]} />
-              <meshBasicMaterial color="#ecfeff" transparent opacity={slashHeld ? 0.85 : 0.5} depthWrite={false} />
-            </mesh>
-            <mesh rotation={[0, 0, scoopArcRotZ - 0.1]}>
-              <torusGeometry args={[0.325, 0.006, 8, 40, scoopArcLen * 0.92]} />
-              <meshBasicMaterial color="#fef08a" transparent opacity={slashHeld ? 0.7 : 0.4} depthWrite={false} />
-            </mesh>
-            {/* Jejak busur sangat tipis yang tertinggal di belakang
-                mata sekop selama fase menyendok ke depan. */}
-            {scoopPhase01 >= 0 &&
-              [0.16, 0.3].map((lag, i) => (
-                <mesh key={`scoop-trail-${i}`} rotation={[0, 0, scoopArcRotZ + lag]}>
-                  <torusGeometry args={[0.27 - i * 0.035, 0.0035, 6, 40, scoopArcLen * (0.8 - i * 0.14)]} />
-                  <meshBasicMaterial
-                    color="#e0f2fe"
-                    transparent
-                    opacity={0.38 * (1 - scoopPhase01 * 0.55) - i * 0.12}
-                    depthWrite={false}
-                  />
-                </mesh>
-              ))}
+            
           </group>
         )}
         {/* Dada Raka di tepi bawah layar: naik-turun bernapas pelan;
@@ -3922,6 +3077,25 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             </group>
           )}
         </group>
+        {/* Gelombang hampir selesai: Raka menghela napas lega sekali
+            (uap napas tipis) sambil sekopnya turun sebentar. */}
+        {rakaSigh01 > 0.03 && [0, 1, 2].map((k) => {
+          const lt = clamp01((sim.rakaSighT - k * 0.18) / 0.85);
+          return lt > 0 && lt < 1 ? (
+            <mesh
+              key={`raka-sigh-${k}`}
+              position={[
+                (-vmX + Math.sin(k * 2.1) * camHalfW * 0.05 + lt * camHalfW * 0.08) / vmScale,
+                (-camHalfH * 0.52 + lt * camHalfH * 0.16 - vmY) / vmScale,
+                0.03,
+              ]}
+              scale={[1.4, 0.65, 0.7]}
+            >
+              <sphereGeometry args={[(0.018 + lt * 0.03) / vmScale, 12, 9]} />
+              <meshBasicMaterial color="#e0f2fe" transparent opacity={0.42 * rakaSigh01 * (1 - lt)} depthWrite={false} />
+            </mesh>
+          ) : null;
+        })}
         {/* Gelembung beracun mendekat: Raka menutup hidung sebentar
             dengan lengan kiri lalu kembali bersiap. Dijepit di
             tengah bawah bingkai aman HP/tablet. */}
@@ -3997,14 +3171,17 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
               ]}
               scale={1 / vmScale}
             >
-              <mesh>
-                <sphereGeometry args={[iconR, 16, 12]} />
-                <meshBasicMaterial color="#4ade80" transparent opacity={0.55 + pulse01 * 0.35} depthWrite={false} />
-              </mesh>
+              
               <mesh rotation={[Math.PI / 2.4, sim.phase * 0.8, 0]}>
-                <torusGeometry args={[iconR * 1.05, 0.0035, 6, 26]} />
-                <meshBasicMaterial color="#bbf7d0" transparent opacity={0.75 + pulse01 * 0.25} depthWrite={false} />
+                <torusGeometry args={[iconR * 1.05 * (1 + combo10Hud01 * 0.35), 0.0035, 6, 26]} />
+                <meshBasicMaterial color={combo10Hud01 > 0.03 ? '#fef08a' : '#bbf7d0'} transparent opacity={0.75 + pulse01 * 0.25} depthWrite={false} />
               </mesh>
+              {combo10Hud01 > 0.03 && [0, Math.PI / 2].map((rot, k) => (
+                <mesh key={`hud-combo10-spark-${k}`} rotation={[0, 0, rot + sim.phase * 3]}>
+                  <boxGeometry args={[iconR * 3.4, 0.0035, 0.003]} />
+                  <meshBasicMaterial color="#fef9c3" transparent opacity={0.95 * combo10Hud01} depthWrite={false} />
+                </mesh>
+              ))}
               <mesh position={[-iconR * 0.35, iconR * 0.4, iconR * 0.8]}>
                 <sphereGeometry args={[iconR * 0.28, 9, 7]} />
                 <meshBasicMaterial color="#ffffff" transparent opacity={0.9} depthWrite={false} />
@@ -4112,6 +3289,12 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
                   <meshBasicMaterial color="#ecfccb" transparent opacity={0.55 * fade} depthWrite={false} />
                 </mesh>
               ))}
+              {combo10Hud01 > 0.03 && [0.15, 0.5, 0.85].map((f, k) => (
+                <mesh key={`combo10-shine-${k}`} position={[-barW / 2 + barW * f, barH * 0.9, 0.006]} rotation={[0, 0, sim.phase * 4 + k]}>
+                  <boxGeometry args={[barH * 1.7, 0.0035, 0.003]} />
+                  <meshBasicMaterial color="#fef9c3" transparent opacity={0.95 * combo10Hud01} depthWrite={false} />
+                </mesh>
+              ))}
               {gold && (
                 <mesh position={[barW / 2 + 0.012, 0, 0.004]} rotation={[0, 0, sim.phase * 2]}>
                   <boxGeometry args={[barH * 1.5, barH * 0.32, 0.003]} />
@@ -4148,25 +3331,7 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
             );
           })}
       </FirstPersonView>
-      {/* Bola Hadiah Slime: bola bening berisi gelembung mungil yang
-          berputar pelan di dalamnya — mudah dibedakan dari gelembung
-          biasa maupun gelembung beracun. */}
-      {/* Bola Hadiah: bola bening meninggalkan jejak pelangi sangat
-          tipis saat melayang. */}
-      {sim.reward && ['#f9a8d4', '#fdba74', '#fde68a', '#86efac', '#67e8f9', '#c4b5fd'].map((rainbow, k) => (
-        <mesh
-          key={`reward-rainbow-${k}`}
-          position={[
-            sim.reward!.x + Math.sin(sim.phase * 3.2 - k * 0.55) * 0.09,
-            0.85 + Math.sin(sim.phase * 3.2 + sim.reward!.x * 2 - k * 0.55) * 0.07,
-            sim.reward!.z - 0.42 - k * 0.34,
-          ]}
-          scale={[1, 0.72, 1]}
-        >
-          <sphereGeometry args={[0.3 - k * 0.032, 16, 12]} />
-          <meshBasicMaterial color={rainbow} transparent opacity={0.16 - k * 0.02} depthWrite={false} />
-        </mesh>
-      ))}
+      
       {sim.reward && (
         <group
           position={[sim.reward.x, 0.85 + Math.sin(sim.phase * 3.2 + sim.reward.x * 2) * 0.07, sim.reward.z]}
@@ -4220,98 +3385,6 @@ export const SlimeGame: React.FC<GameSceneProps> = ({ mode, paused, input, recov
           )}
         </group>
       )}
-      {/* Bola Hadiah diambil: gelembung mungil di dalamnya pecah satu
-          per satu dengan kilau kecil. */}
-      {sim.rewardPopFx &&
-        [0, 1, 2, 3, 4].map((i) => {
-          const lt = clamp01((sim.rewardPopFx!.t - i * 0.16) / 0.5);
-          if (lt <= 0) return null;
-          const a = i * (Math.PI * 2 / 5) + 0.5;
-          const px = sim.rewardPopFx!.x + Math.cos(a) * (0.16 + lt * 0.3);
-          // Beterbangan ke atas seperti confetti gel kecil, lalu
-          // pecah satu per satu.
-          const py = 0.85 + Math.sin(a * 1.3) * 0.14 + lt * 0.85;
-          const pz = sim.rewardPopFx!.z + Math.sin(a) * 0.2;
-          return lt < 0.6 ? (
-            <mesh key={`reward-pop-${i}`} position={[px, py, pz]}>
-              <sphereGeometry args={[0.075 * (1 - lt * 0.4), 11, 8]} />
-              <meshBasicMaterial color="#fef9c3" transparent opacity={0.9} depthWrite={false} />
-            </mesh>
-          ) : (
-            <group key={`reward-pop-${i}`} position={[px, py, pz]}>
-              <mesh>
-                <torusGeometry args={[0.07 + (lt - 0.6) * 0.3, 0.01, 6, 20]} />
-                <meshBasicMaterial color="#fde047" transparent opacity={0.9 * (1 - (lt - 0.6) / 0.4)} depthWrite={false} />
-              </mesh>
-              {[0, Math.PI / 2].map((rot, k) => (
-                <mesh key={k} rotation={[0, 0, rot + lt * 2]}>
-                  <boxGeometry args={[0.17, 0.014, 0.006]} />
-                  <meshBasicMaterial color="#ffffff" transparent opacity={0.9 * (1 - (lt - 0.6) / 0.4)} depthWrite={false} />
-                </mesh>
-              ))}
-            </group>
-          );
-        })}
-      {/* Bola Hadiah diambil: kilau kecil berbentuk sekop muncul
-          sesaat di titik pengambilan lalu memudar. */}
-      {sim.rewardPopFx && (() => {
-        const ft = clamp01(sim.rewardPopFx.t / 1.1);
-        const fade = Math.sin(ft * Math.PI);
-        return (
-          <group
-            position={[sim.rewardPopFx.x, 1.05 + ft * 0.45, sim.rewardPopFx.z]}
-            rotation={[0, 0, -0.65 + ft * 0.35]}
-            scale={0.9 + ft * 0.35}
-          >
-            <mesh position={[0, -0.08, 0]}>
-              <capsuleGeometry args={[0.035, 0.42, 4, 10]} />
-              <meshBasicMaterial color="#fde047" transparent opacity={0.92 * fade} depthWrite={false} />
-            </mesh>
-            <mesh position={[0, 0.3, 0]} scale={[1.15, 1.35, 0.35]}>
-              <sphereGeometry args={[0.16, 16, 12]} />
-              <meshBasicMaterial color="#fef9c3" transparent opacity={0.92 * fade} depthWrite={false} />
-            </mesh>
-            <mesh position={[0, -0.36, 0]} rotation={[0, 0, Math.PI / 2]}>
-              <capsuleGeometry args={[0.03, 0.16, 4, 9]} />
-              <meshBasicMaterial color="#facc15" transparent opacity={0.92 * fade} depthWrite={false} />
-            </mesh>
-            {[0, Math.PI / 2].map((rot, k) => (
-              <mesh key={`reward-shovel-spark-${k}`} position={[0.2, 0.42, 0.03]} rotation={[0, 0, rot + ft * 2.4]}>
-                <boxGeometry args={[0.3, 0.02, 0.008]} />
-                <meshBasicMaterial color="#ffffff" transparent opacity={0.95 * fade} depthWrite={false} />
-              </mesh>
-            ))}
-          </group>
-        );
-      })()}
-      {/* Suasana arena: gelembung mungil latar melayang naik sangat
-          pelan di kejauhan dan pecah dengan kilau tipis. */}
-      {Array.from({ length: 14 }, (_, i) => {
-        const cyc = (sim.phase * (0.045 + (i % 4) * 0.008) + i * 0.173) % 1;
-        const bx = Math.sin(i * 2.39) * 4.35;
-        const bz = -17.5 + (i % 6) * 2.3;
-        const by = 0.35 + cyc * 3.1;
-        return cyc < 0.88 ? (
-          <mesh key={`bg-bubble-${i}`} position={[bx + Math.sin(sim.phase * 0.7 + i * 1.9) * 0.14, by, bz]}>
-            <sphereGeometry args={[0.07 + (i % 3) * 0.035, 12, 9]} />
-            <meshBasicMaterial color="#dcfce7" transparent opacity={0.4 * Math.sin(Math.min(1, cyc / 0.88) * Math.PI)} depthWrite={false} />
-          </mesh>
-        ) : (
-          <group key={`bg-bubble-${i}`} position={[bx, by, bz]}>
-            <mesh>
-              <torusGeometry args={[0.09 + (cyc - 0.88) * 0.9, 0.012, 6, 20]} />
-              <meshBasicMaterial color="#ecfccb" transparent opacity={0.8 * (1 - (cyc - 0.88) / 0.12)} depthWrite={false} />
-            </mesh>
-            {[0, Math.PI / 2].map((rot, k) => (
-              <mesh key={k} rotation={[0, 0, rot + sim.phase]}>
-                <boxGeometry args={[0.2, 0.014, 0.006]} />
-                <meshBasicMaterial color="#ffffff" transparent opacity={0.85 * (1 - (cyc - 0.88) / 0.12)} depthWrite={false} />
-              </mesh>
-            ))}
-          </group>
-        );
-      })}
-      <AmbientParticles color="#bbf7d0" count={30} center={[0, 1.6, -8]} spread={[9, 3, 20]} size={0.04} opacity={0.5} />
       <JuiceLayer />
       {sim.status === 'won' && mode === 'cerita' && bossEvap01 > 0.55 && (
         <group position={[4.6, 0, 2.4]} scale={0.9}>

@@ -6,7 +6,6 @@ import { BatMonster } from '../../assets/monsters';
 import { MiniBat } from '../../../original-assets/monsters/minions/MiniBat';
 import { CaveStalactite, CyclopsEyeLaser, LaneBoulder, ThrowableWeapon, THROWABLE_WEAPON_NAMES } from '../../assets/minigames/cyclops';
 import type { LaneIndex, ThrowableWeaponType } from '../../assets/minigames/cyclops';
-import { CaveCorridorBackground } from '../../assets/backgrounds';
 import { RambutanTree } from '../../assets/resources';
 import type { GameSceneProps } from '../GameShell';
 import type { HudData } from '../Hud';
@@ -14,7 +13,7 @@ import { drainEvents } from '../hooks';
 import { REF } from '../reference';
 import { advanceLaneSlide, advanceRealtime, newLaneSlide, realDt, retargetLaneSlide, type LaneSlide } from '../feel';
 import { playSfx } from '../sfx';
-import { AmbientParticles, JuiceLayer, SafeFloatingText, emitJuice, emitScreenFx } from '../juice';
+import { JuiceLayer, SafeFloatingText, emitJuice, emitScreenFx } from '../juice';
 import { publishDebug } from '../telemetry';
 import { REWARD_COLORS, REWARD_LABELS, grantReward, nextRewardDelay, nextRewardKind, noteRewardSpawn, rewardHudLabel, rewardScoreMultiplier, tickRewards, type RewardKind } from '../reward';
 import {
@@ -82,8 +81,7 @@ const BatRewardFirefly: React.FC<{
   // Makin dekat ke Raka, kepakan + kedipan kunang-kunang makin cepat.
   const flap = Math.sin(phase * (18 + near01 * 16)) * 0.75;
   const blink = 0.5 + 0.5 * Math.sin(phase * (5 + near01 * 15));
-  // Denyut kunang-kunang mengikuti irama cahaya gua (denyut lambat yang
-  // sama dengan lumut/kristal dinding), bukan denyut acak sendiri.
+  // Denyut kunang-kunang mengikuti irama cahaya gua yang lambat.
   const cavePulse = 0.5 + 0.5 * Math.sin(phase * 2.2);
   const bob = Math.sin(phase * 3.4) * 0.09;
   const sway = Math.sin(phase * 1.7) * 0.16;
@@ -136,7 +134,6 @@ const BatRewardFirefly: React.FC<{
         <ringGeometry args={[0.26, 0.4, 26]} />
         <meshBasicMaterial color="#fde047" transparent opacity={0.8} side={2} depthWrite={false} />
       </mesh>
-      <pointLight color={color} intensity={0.85 + cavePulse * 0.9} distance={2.6} />
     </group>
   );
 };
@@ -312,6 +309,9 @@ interface Sim {
   heartShakeT: number; // ikon hati HUD bergetar sebelum hilang
   waveDoneT: number; // pengumuman "GELOMBANG SELESAI!"
   waveArriveT: number; // anak buah baru tiba di awal gelombang
+  // Putaran 58 (animasi ringan objek yang sudah ada):
+  tailFlickT: number; // kibasan kecil ekor sesudah perintah serbuan
+  minionWingPhase: number[]; // fase kepakan terintegrasi per anak buah (ikut jarak ke Raka)
 }
 
 const newSim = (): Sim => ({
@@ -451,6 +451,8 @@ const newSim = (): Sim => ({
   heartShakeT: 0,
   waveDoneT: 0,
   waveArriveT: 0,
+  tailFlickT: 0,
+  minionWingPhase: [0, 0, 0],
 });
 
 const randLane = (): LaneIndex => (Math.floor(Math.random() * 3) - 1) as LaneIndex;
@@ -676,12 +678,19 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
         : !sim.gimmickKind && sim.gimmickT < 1.6
           ? 1 - Math.max(0, sim.gimmickT) / 1.6
           : 0;
+    // Bergelantungan: kepakan mengikuti napas lambat (membuka-menutup
+    // pelan); sesaat sebelum lepas landas (gimmickT < 0,45) sayap
+    // merentang penuh sekali dengan cepat lalu mengepak menyerang.
+    const hanging = !sim.gimmickKind && sim.gimmickT >= 0.45;
+    const preTakeoff01 = !sim.gimmickKind && sim.gimmickT < 0.45 ? 1 - Math.max(0, sim.gimmickT) / 0.45 : 0;
     sim.bossWingRate =
       sim.defeatT >= 0
         ? 0.25
         : sim.bossWobbleT > 0
           ? 0.35
-          : 0.55 + attackSoon01 * 1.25 + (sim.gimmickPhase === 'active' ? 0.45 : 0);
+          : hanging
+            ? 0.3 + Math.sin(sim.phase * 1.05) * 0.14
+            : 0.55 + attackSoon01 * 1.25 + Math.sin(preTakeoff01 * Math.PI) * 1.6 + (sim.gimmickPhase === 'active' ? 0.45 : 0);
     sim.bossWingPhase += dt * sim.bossWingRate;
     sim.bossWobbleT = Math.max(0, sim.bossWobbleT - dt);
     sim.rollRecoverT = Math.max(0, sim.rollRecoverT - dt);
@@ -703,6 +712,17 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
     sim.serbuanT = Math.max(0, sim.serbuanT - dt);
     sim.pasT = Math.max(0, sim.pasT - dt);
     sim.waveFlapT = Math.max(0, sim.waveFlapT - dt);
+    sim.tailFlickT = Math.max(0, sim.tailFlickT - dt);
+    // Kepakan anak buah mengikuti jarak ke Raka: makin dekat makin
+    // cepat, menjauh melambat; terlipat saat menukik (fold) melambat.
+    if (sim.gimmickKind === 'minion') {
+      const near01 = Math.max(0, Math.min(1, 1 - Math.max(0, RAKA_Z - sim.gimmickZ) / 30));
+      for (let i = 0; i < 3; i++) {
+        const fold01 = sim.gimmickPhase === 'telegraph' ? 0 : Math.max(0, -Math.cos(sim.phase * 5 + i * 2.2));
+        const rate = (sim.gimmickPhase === 'telegraph' ? 1.45 : 1.05 + near01 * 2.1) * (1 - fold01 * 0.55);
+        sim.minionWingPhase[i] = (sim.minionWingPhase[i] ?? 0) + dt * rate;
+      }
+    }
     sim.waveExitT = Math.max(0, sim.waveExitT - dt);
     sim.ammoPickupT = Math.max(0, sim.ammoPickupT - dt);
     sim.lowHpRetreatT = Math.max(0, sim.lowHpRetreatT - dt);
@@ -766,26 +786,16 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
       sim.laserSmoke.z += speed * dt;
       if (sim.laserSmoke.age > 1.4) sim.laserSmoke = null;
     }
-    for (const d of sim.stalactiteDrips) { d.age += dt; d.z += speed * dt; }
-    sim.stalactiteDrips = sim.stalactiteDrips.filter((d) => d.age < 0.85);
     for (const pb of sim.pebbleShifts) { pb.age += dt; pb.z += speed * dt; }
     sim.pebbleShifts = sim.pebbleShifts.filter((pb) => pb.age < 0.8);
     for (const fp of sim.footprints) { fp.age += dt; fp.z += speed * dt; }
     sim.footprints = sim.footprints.filter((fp) => fp.age < 3.2 && fp.z < RAKA_Z + 3);
-    // Fase nyawa rendah boss: sesekali menggelengkan kepala dan
-    // menjatuhkan satu bulu yang melayang turun pelan lalu memudar.
+    // Fase nyawa rendah boss: sesekali menggelengkan kepala.
     if (mode === 'cerita' && sim.boss.hp > 0 && sim.boss.hp < CFG.bossMaxHp * 0.35 && sim.defeatT < 0) {
       sim.lowHpCycleT -= dt;
       if (sim.lowHpCycleT <= 0) {
         sim.lowHpCycleT = 3.4 + Math.random() * 1.6;
         sim.bossHeadShakeT = 0.7;
-        sim.featherTrail.push({
-          x: (Math.random() < 0.5 ? -1 : 1) * (2.2 + Math.random() * 1.4),
-          y: 5.6,
-          z: BOSS_Z + 2,
-          age: 0,
-          seed: sim.phase * 3,
-        });
       }
     }
     sim.minionSpinT = sim.minionSpinT.map((v) => Math.max(0, v - dt));
@@ -794,8 +804,8 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
     sim.footDust = sim.footDust.filter((d) => d.age < 0.7);
     for (const c of sim.crystalTrail) c.age += dt;
     sim.crystalTrail = sim.crystalTrail.filter((c) => c.age < 0.5);
-    // Ejekan boss di antara serangan (visual saja): sayap terbuka lebar,
-    // cincin raungan, anak buah latar berkicau serentak.
+    // Ejekan boss di antara serangan (visual saja): sayap terbuka lebar
+    // dan cincin raungan.
     if (!sim.gimmickKind && sim.defeatT < 0) {
       sim.tauntCycleT -= dt;
       if (sim.tauntCycleT <= 0 && sim.gimmickT > 2.4 && sim.waveGustT <= 0) {
@@ -826,14 +836,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
     const laserTelegraph = sim.gimmickKind === 'hole' && sim.gimmickPhase === 'telegraph';
     const yawTarget = eyeTarget * (laserTelegraph ? 0.34 : 0.13);
     sim.bossHeadYaw += (yawTarget - sim.bossHeadYaw) * (1 - Math.exp(-dt * (laserTelegraph ? 4.5 : 2.4)));
-    // Jejak bulu anak buah yang menukik: jatuh pelan lalu memudar.
-    for (const feather of sim.featherTrail) {
-      feather.age += dt;
-      feather.y = Math.max(0.12, feather.y - dt * 0.55);
-      feather.x += Math.sin(sim.phase * 3 + feather.seed) * dt * 0.22;
-      feather.z += speed * dt * 0.32;
-    }
-    sim.featherTrail = sim.featherTrail.filter((feather) => feather.age < 1.6 && feather.z < RAKA_Z + 2);
     for (const puff of sim.dustPuffs) { puff.age += dt; puff.z += speed * dt; }
     sim.dustPuffs = sim.dustPuffs.filter((puff) => puff.age < 0.9);
     // Senjata baru di tangan (amunisi berganti/terambil): kilau singkat.
@@ -988,7 +990,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
     // Gerak & tabrakan rintangan.
     for (const ob of sim.obs) {
       ob.z += speed * dt;
-      if (ob.swingAge !== undefined) ob.swingAge += dt;
       if (!ob.resolved && ob.z > RAKA_Z - 0.35 && ob.z < RAKA_Z + 0.45 && Math.abs(sim.laneX - (LANE_X[ob.lane + 1] ?? 0)) < 0.85) {
         ob.resolved = true;
         if (ob.kind === 'weapon') {
@@ -1032,13 +1033,10 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           else {
             sim.dustPuffs.push({ x: LANE_X[ob.lane + 1] ?? 0, z: ob.z, age: 0 });
             sim.shoulderPatT = 0.6; // berhasil menunduk: tepuk debu bahu sekali
-            // Hembusan udara mengibarkan rambut/pakaian; ujung stalaktit
-            // meneteskan air yang memercik kecil di lantai (visual saja).
+            // Hembusan udara mengibarkan rambut/pakaian (visual saja).
             sim.gustT = 0.65;
             sim.pasT = 0.95; // teks kecil "PAS!" di atas Raka
             sim.dustRings.push({ x: sim.laneX, z: RAKA_Z + 0.1, age: 0 }); // cincin debu kaki saat menunduk
-            sim.stalactiteDrips.push({ x: LANE_X[ob.lane + 1] ?? 0, z: ob.z, age: 0 });
-            ob.swingAge = 0; // stalaktit berayun pelan seperti bandul lalu berhenti
           }
         }
       }
@@ -1132,7 +1130,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             // Formasi V menyebar sebentar lalu berkumpul lagi.
             sim.minionScatterT = 0.7;
             sim.minionHits[i] = (sim.minionHits[i] ?? 0) + 1;
-            sim.featherTrail.push({ x: mx, y: my, z: mz, age: 0, seed: sim.phase * 3 + i * 2.4 });
             if ((sim.minionHits[i] ?? 0) >= 2) sim.minionFallT[i] = 0;
             else sim.minionSpinT[i] = 0.55;
             break;
@@ -1267,6 +1264,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           playSfx('throw');
           // Pengumuman serbuan (teks bingkai-aman, menyusut otomatis).
           sim.serbuanT = 1.6;
+          sim.tailFlickT = 0.7; // ekor mengibas sekali kecil sesudah memerintah
         }
       }
     } else {
@@ -1275,24 +1273,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
       // Aktif: anak buah terbang menyerbu ke arah pemain lebih cepat dari
       // dunia; lubang ikut mengalir bersama lantai menuju pemain.
       sim.gimmickZ += (sim.gimmickKind === 'minion' ? speed + 6.5 : speed) * dt;
-      // Anak buah menukik meninggalkan jejak bulu kecil yang jatuh pelan.
-      if (sim.gimmickKind === 'minion') {
-        sim.featherSpawnT -= dt;
-        if (sim.featherSpawnT <= 0) {
-          sim.featherSpawnT = 0.13;
-          for (let i = 0; i < 3; i += 1) {
-            const vo = MINION_V[i] ?? MINION_V[0] ?? [0, 0, 0];
-            sim.featherTrail.push({
-              x: (LANE_X[sim.gimmickLane + 1] ?? 0) + vo[0],
-              y: 0.95 + vo[1] + Math.sin(sim.phase * 5 + i * 2.2) * 0.28,
-              z: sim.gimmickZ + vo[2],
-              age: 0,
-              seed: sim.phase * 3 + i * 2.4,
-            });
-          }
-          if (sim.featherTrail.length > 42) sim.featherTrail.splice(0, sim.featherTrail.length - 42);
-        }
-      }
       const laneMatch = Math.abs(sim.laneX - (LANE_X[sim.gimmickLane + 1] ?? 0)) < 0.85;
       if (!sim.gimmickHitDone && laneMatch && Math.abs(sim.gimmickZ - RAKA_Z) < 0.45) {
         if (sim.gimmickKind === 'minion') {
@@ -1342,7 +1322,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
         sim.messageT = 2.6;
         playSfx('wave');
         emitJuice({ x: sim.laneX, y: 1.7, z: RAKA_Z - 1, text: `GELOMBANG ${sim.wave}`, kind: 'crystal', color: '#fef08a' });
-        sim.waveGustT = 1.5; // boss mengepak sekali, angin meniup debu lantai
+        sim.waveGustT = 1.5; // boss mengepak sekali antar gelombang
         playSfx('roar'); // pekikan boss di awal gelombang
         sim.waveRingT = 1.25; // cincin debu + kilau mulut gua
         sim.waveFlapT = 0.95; // ikon sayap HUD mengepak sekali
@@ -1595,9 +1575,19 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
     sim.gimmickKind === 'hole' && sim.gimmickPhase === 'telegraph'
       ? 1 - Math.max(0, sim.gimmickPhaseT) / 1.2
       : 0;
-  const laserAimLine01 =
-    sim.gimmickKind === 'hole' && sim.gimmickPhase === 'telegraph' && sim.gimmickPhaseT <= 0.28
-      ? 0.35 + (1 - Math.max(0, sim.gimmickPhaseT) / 0.28) * 0.65
+  // Garis bidik muncul bertahap (redup lalu terang, easing halus)
+  // selama sepersekian detik terakhir, bukan mendadak.
+  const laserAimLine01 = (() => {
+    if (!(sim.gimmickKind === 'hole' && sim.gimmickPhase === 'telegraph' && sim.gimmickPhaseT <= 0.28)) return 0;
+    const p = 1 - Math.max(0, sim.gimmickPhaseT) / 0.28;
+    return p * p * (3 - 2 * p);
+  })();
+  // Napas boss bergelantungan + rentangan sayap sebelum lepas landas:
+  // hanya skala grup boss yang sudah ada (tanpa objek baru).
+  const bossBreath = Math.sin(sim.phase * 1.05) * flipSmoothBase;
+  const preTakeoffEnv =
+    !sim.gimmickKind && sim.gimmickT < 0.45 && sim.defeatT < 0
+      ? Math.sin((1 - Math.max(0, sim.gimmickT) / 0.45) * Math.PI)
       : 0;
   const recoverHop =
     sim.rollRecoverT > 0 ? Math.sin((1 - sim.rollRecoverT / 0.34) * Math.PI) * 0.17 : 0;
@@ -1606,7 +1596,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
   const retreat01 = sim.lowHpRetreatT > 0 ? Math.sin((1 - sim.lowHpRetreatT / 1.7) * Math.PI) : 0;
   // Transisi gelombang: boss hinggap sebentar (menurun) di stalagmit.
   const perch01 = sim.bossPerchT > 0 ? Math.sin(Math.min(1, Math.max(0, 1 - sim.bossPerchT / 2.1)) * Math.PI) : 0;
-  const bossDive01 =
     sim.gimmickPhase === 'telegraph'
       ? Math.sin((1 - Math.max(0, sim.gimmickPhaseT) / 1.2) * Math.PI)
       : sim.gimmickPhase === 'active' && sim.gimmickActiveT < 0.6
@@ -1627,29 +1616,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
   return (
     <group>
       <group position={[0, 0, scrollOffset]} scale={[1, 1.55, 1]}>
-        <CaveCorridorBackground phase={sim.phase} segmentCount={7} />
       </group>
-      {/* Bayangan sayap boss di lantai ujung gua: mengikuti gerak
-          terbang boss; membesar sebentar saat boss menukik. */}
-      {sim.defeatT < 0 && (
-        <group position={[figureEightX + swoopX + loopX, 0.04, BOSS_Z + 3.1 - retreat01 * 0.8 + swoopEnv * 1.1]}>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[1 + bossDive01 * 0.45, 1.5 + bossDive01 * 0.5, 1]}>
-            <circleGeometry args={[1.55, 26]} />
-            <meshBasicMaterial color="#09090b" transparent opacity={0.34 + bossDive01 * 0.2} depthWrite={false} />
-          </mesh>
-          {[-1, 1].map((side) => (
-            <mesh
-              key={`boss-floor-wing-${side}`}
-              position={[side * (2.1 + Math.sin(sim.bossWingPhase * 6.28) * 0.35), 0.012, Math.sin(sim.bossWingPhase * 6.28 + side) * 0.3]}
-              rotation={[-Math.PI / 2, 0, side * (0.5 + Math.sin(sim.bossWingPhase * 6.28) * 0.22)]}
-              scale={[(1.9 + bossDive01 * 0.7), 0.62 + bossDive01 * 0.25, 1]}
-            >
-              <circleGeometry args={[1, 20]} />
-              <meshBasicMaterial color="#09090b" transparent opacity={0.3 + bossDive01 * 0.18} depthWrite={false} />
-            </mesh>
-          ))}
-        </group>
-      )}
       {/* Menyelinap rendah: jejak angin tipis + debu lantai mengikuti busur */}
       {sim.bossSwoopT > 0 && (
         <group>
@@ -1701,25 +1668,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           })}
         </group>
       )}
-      {/* Gugusan kristal langit-langit di atas boss: berdenyut mengikuti
-          irama kepakan; berkilau lebih terang saat boss menyerang. */}
-      {sim.defeatT < 0 &&
-        ([[-2.3, 8.05, 0.3], [-1.45, 8.35, 0.42], [-0.55, 8.15, 0.3], [0.35, 8.45, 0.5], [1.25, 8.2, 0.34], [2.15, 8.05, 0.28]] as Array<[number, number, number]>).map(([cx, cy, cs], i) => {
-          const pulse = 0.5 + 0.5 * Math.sin(sim.bossWingPhase * Math.PI * 2 + i * 0.85);
-          const attackGlow = sim.gimmickKind ? 1 : 0;
-          return (
-            <group key={`ceil-crystal-${i}`} position={[cx, cy, BOSS_Z + 1.2]}>
-              <mesh rotation={[0.35, i * 1.3, 0.25]} scale={[1, 1.7, 1]}>
-                <octahedronGeometry args={[cs * (0.9 + pulse * 0.16), 0]} />
-                <meshStandardMaterial color="#a78bfa" emissive="#8b5cf6" emissiveIntensity={0.45 + pulse * 0.9 + attackGlow * 1.5} roughness={0.2} />
-              </mesh>
-              <mesh scale={[cs * 2.1, cs * 2.7, cs * 2.1]}>
-                <sphereGeometry args={[1, 12, 9]} />
-                <meshBasicMaterial color="#c4b5fd" transparent opacity={0.07 + pulse * 0.1 + attackGlow * 0.16} depthWrite={false} />
-              </mesh>
-            </group>
-          );
-        })}
+      
       {/* Riak membran sayap tiap lemparan kena; kena beruntun berlapis
           kilau samar di tepi sayap. */}
       {sim.wingRipples.map((r, i) => {
@@ -1779,7 +1728,8 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             : sim.gimmickPhase === 'active' && sim.gimmickActiveT < 0.45
               ? 0.93 + (sim.gimmickActiveT / 0.45) * 0.07
               : 1) *
-            (1 - flipSmooth * 0.1) * (1 - defeatEase * 0.2) * defeatShrink,
+            (1 - flipSmooth * 0.1) * (1 - defeatEase * 0.2) * defeatShrink *
+            (1 + bossBreath * 0.028 + preTakeoffEnv * 0.13),
           defeatShrink,
           defeatShrink,
         ]}
@@ -1805,15 +1755,17 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           bergetar sebentar sebelum memerintah serbuan (telegraf
           tambahan, timing serangan tetap). */}
       {[-1, 1].map((side) => {
-        const earTremble =
+        const cmd01 =
           sim.gimmickKind === 'minion' && sim.gimmickPhase === 'telegraph'
-            ? Math.sin(sim.phase * 42 + side * 2) * 0.09 * (1 - Math.max(0, sim.gimmickPhaseT) / 1.2)
+            ? 1 - Math.max(0, sim.gimmickPhaseT) / 1.2
             : 0;
+        // Bergetar makin cepat + makin kuat menjelang perintah serbuan.
+        const earTremble = Math.sin(sim.phase * (24 + cmd01 * 34) + side * 2) * (0.015 + cmd01 * cmd01 * 0.085);
         return (
           <group
             key={`boss-ear-${side}`}
-            position={[side * 0.58, 7.62, BOSS_Z + 0.55]}
-            rotation={[0, 0, side * -0.28 + sim.bossEyeX * 0.42 * (1 - flipSmooth * 2) + earTremble]}
+            position={[side * 0.58 + sim.bossEyeX * 0.07 * (1 - flipSmooth * 2), 7.62, BOSS_Z + 0.55]}
+            rotation={[0, 0, side * -0.28 + (sim.bossEyeX * 0.34 + sim.bossHeadYaw * 0.3) * (1 - flipSmooth * 2) + earTremble]}
           >
             <mesh position={[0, 0.42, 0]} scale={[0.34, 1, 0.16]}>
               <coneGeometry args={[0.42, 1.05, 10]} />
@@ -1833,11 +1785,11 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
         <group key={`boss-eye-${i}`}>
           {laserLock01 > 0 && (
             <mesh position={[ex, 7.22, BOSS_Z + 1.3]}>
-              <sphereGeometry args={[0.17 + laserLock01 * 0.15, 14, 10]} />
+              <sphereGeometry args={[0.17 + Math.pow(laserLock01, 1.5) * 0.15, 14, 10]} />
               <meshBasicMaterial
                 color="#f0abfc"
                 transparent
-                opacity={0.3 + laserLock01 * 0.62}
+                opacity={0.12 + Math.pow(laserLock01, 1.5) * 0.8}
                 depthWrite={false}
               />
             </mesh>
@@ -1848,6 +1800,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
               7.22,
               BOSS_Z + 1.42,
             ]}
+            scale={laserLock01 > 0 ? 1 + laserLock01 * 0.35 : 1 + Math.sin(sim.phase * 2.2 + i * 0.6) * 0.16}
           >
             <sphereGeometry args={[0.075, 10, 8]} />
             <meshBasicMaterial color={laserLock01 > 0 ? '#fdf4ff' : '#1e1b4b'} transparent opacity={0.92} depthWrite={false} />
@@ -2106,21 +2059,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           })}
         </group>
       )}
-      {/* Tempat boss bergelantungan: lingkaran bayangan samar di
-          langit-langit tepat di atasnya; saat lepas landas untuk
-          menyerang, debu dan 2-3 kerikil kecil jatuh lalu memudar. */}
-      {flipSmooth > 0.55 && sim.defeatT < 0 && (
-        <group position={[figureEightX, 6.62, BOSS_Z + 0.7]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <circleGeometry args={[2.15, 30]} />
-            <meshBasicMaterial color="#09090b" transparent opacity={0.34 * flipSmooth} side={2} depthWrite={false} />
-          </mesh>
-          <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
-            <ringGeometry args={[2.15, 2.42, 30]} />
-            <meshBasicMaterial color="#1c1917" transparent opacity={0.5 * flipSmooth} side={2} depthWrite={false} />
-          </mesh>
-        </group>
-      )}
+      
       {sim.hangDebrisT > 0 && (
         <group>
           {[0, 1, 2, 3, 4, 5].map((k) => {
@@ -2153,34 +2092,30 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           })}
         </group>
       )}
-      {/* Mata menyala samar saat bergelantungan terbalik */}
-      {flipSmooth > 0.7 &&
-        [-0.38, 0.38].map((ex, i) => (
-          <mesh key={i} position={[ex, 6.35, BOSS_Z + 1.7]}>
-            <sphereGeometry args={[0.11, 10, 8]} />
-            <meshBasicMaterial color="#f43f5e" transparent opacity={0.55 + Math.sin(sim.phase * 3) * 0.2} depthWrite={false} />
-          </mesh>
-        ))}
+      
       {/* Boss diam bergelantungan: ekor bergoyang pelan; sesekali kaki
           belakang menggaruk sayapnya sekali (visual saja). */}
-      {flipSmooth > 0.7 && sim.defeatT < 0 && (() => {
+      {(flipSmooth > 0.7 || sim.tailFlickT > 0) && sim.defeatT < 0 && (() => {
         const scratchCyc = sim.t % 9;
-        const scratch = scratchCyc < 1.25 ? Math.sin((scratchCyc / 1.25) * Math.PI) : 0;
+        const scratch = flipSmooth > 0.7 && scratchCyc < 1.25 ? Math.sin((scratchCyc / 1.25) * Math.PI) : 0;
+        // Kibasan sekali kecil sesudah memerintah serbuan.
+        const flickEnv = sim.tailFlickT > 0 ? Math.sin((1 - sim.tailFlickT / 0.7) * Math.PI) : 0;
+        const tailOpacity = Math.max(flipSmooth, flickEnv);
         return (
           <group>
             {[0, 1, 2].map((k) => (
               <mesh
                 key={`hang-tail-${k}`}
                 position={[
-                  figureEightX + Math.sin(sim.phase * 1.7 - k * 0.65) * (0.1 + k * 0.13),
-                  6.28 - k * 0.3,
+                  figureEightX + Math.sin(sim.phase * 1.05 - k * 0.65) * (0.08 + k * 0.11) + flickEnv * Math.sin(sim.phase * 14 - k) * 0.16,
+                  6.28 - k * 0.3 - (1 - flipSmooth) * 2.1,
                   BOSS_Z + 1.15,
                 ]}
-                rotation={[0.25, 0, Math.sin(sim.phase * 1.7 - k * 0.65) * 0.4]}
+                rotation={[0.25, 0, Math.sin(sim.phase * 1.05 - k * 0.65) * 0.32 + flickEnv * Math.sin(sim.phase * 14 - k * 0.8) * 0.45]}
                 scale={[0.55 - k * 0.1, 1, 0.22]}
               >
                 <coneGeometry args={[0.17, 0.42, 8]} />
-                <meshStandardMaterial color="#312e81" roughness={0.9} transparent opacity={0.92 * flipSmooth} />
+                <meshStandardMaterial color="#312e81" roughness={0.9} transparent opacity={0.92 * tailOpacity} />
               </mesh>
             ))}
             {scratch > 0.03 && (
@@ -2225,39 +2160,11 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
               </mesh>
             );
           })}
-          {/* Raungan mengguncang gua: debu halus jatuh dari langit-langit
-              seperti hujan tipis sesaat di sekitar boss. */}
-          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((k) => {
-            const cyc = (sim.phase * 0.85 + k * 0.19) % 1;
-            return (
-              <mesh
-                key={`roar-dust-rain-${k}`}
-                position={[Math.sin(k * 2.39) * 2.9, 6.45 - cyc * cyc * 3.9, BOSS_Z + 1.1 + ((k * 37) % 5) * 0.55]}
-                scale={[0.035, 0.09 + cyc * 0.05, 0.035]}
-              >
-                <sphereGeometry args={[1, 7, 6]} />
-                <meshBasicMaterial color="#e7e5e4" transparent opacity={0.55 * Math.sin(cyc * Math.PI)} depthWrite={false} />
-              </mesh>
-            );
-          })}
-          {/* Stalaktit kecil di dekat boss bergetar halus sebentar. */}
-          {[-2.85, -1.85, 1.85, 2.85].map((sx, i) => (
-            <group
-              key={`roar-stalactite-${i}`}
-              position={[sx, 6.6, BOSS_Z + 1.35]}
-              rotation={[Math.sin(sim.phase * 46 + i * 2.1) * 0.018, 0, Math.sin(sim.phase * 52 + i * 1.7) * 0.028]}
-            >
-              <mesh position={[0, -0.42, 0]} rotation={[Math.PI, 0, 0]}>
-                <coneGeometry args={[0.2, 0.85, 7]} />
-                <meshStandardMaterial color="#44403c" roughness={1} />
-              </mesh>
-            </group>
-          ))}
         </group>
       )}
       {/* Ejekan di antara serangan / kepakan transisi gelombang: kedua
           sayap terbuka lebar sekali; ejekan ditambah cincin raungan
-          samar yang mengembang (anak buah latar menjawab berkicau). */}
+          samar yang mengembang. */}
       {(sim.tauntT > 0 || sim.waveGustT > 0) && sim.defeatT < 0 && (() => {
         const taunting = sim.tauntT > 0;
         const p01 = taunting ? 1 - sim.tauntT / 1.6 : 1 - sim.waveGustT / 1.5;
@@ -2289,21 +2196,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           </group>
         );
       })()}
-      {/* Debu gua berjatuhan dari atap saat boss menyerang */}
-      {sim.gimmickPhase === 'active' &&
-        [0, 1, 2, 3, 4].map((k) => {
-          const cyc = (sim.phase * 0.8 + k * 0.23) % 1;
-          return (
-            <mesh
-              key={`ceildust-${k}`}
-              position={[Math.sin(k * 2.4) * 2.2, 6.6 - cyc * 3.4, BOSS_Z + 2.5 + (k % 3)]}
-            >
-              <sphereGeometry args={[0.05 + cyc * 0.05, 7, 6]} />
-              <meshBasicMaterial color="#d6d3d1" transparent opacity={0.5 * (1 - cyc)} depthWrite={false} />
-            </mesh>
-          );
-        })}
-      {/* Kena lemparan: percik bulu + cincin kejut di titik kena */}
+      {/* Kena lemparan: cincin kejut di titik kena */}
       {sim.bossReactT > 0 && (
         <group>
           <mesh position={[0, BOSS_TARGET_Y, BOSS_Z + 1.9]}>
@@ -2317,47 +2210,8 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
               depthWrite={false}
             />
           </mesh>
-          {[0, 1, 2, 3, 4, 5].map((k) => {
-            const p01 = 1 - Math.min(1, sim.bossReactT / 0.5);
-            const a = (k / 6) * Math.PI * 2 + k;
-            return (
-              <mesh
-                key={k}
-                position={[
-                  Math.cos(a) * (0.4 + p01 * 1.1),
-                  BOSS_TARGET_Y + Math.sin(a) * (0.4 + p01 * 0.8) - p01 * p01 * 0.7,
-                  BOSS_Z + 1.9,
-                ]}
-                rotation={[0, 0, a + sim.phase * 4]}
-                scale={[1, 0.45, 0.2]}
-              >
-                <sphereGeometry args={[0.13, 8, 6]} />
-                <meshBasicMaterial color="#3b0764" transparent opacity={0.9 * (1 - p01)} depthWrite={false} />
-              </mesh>
-            );
-          })}
         </group>
       )}
-      {/* Goyah: bulu rontok lebih banyak, jatuh berputar pelan */}
-      {wobble01 > 0 &&
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => {
-          const fall = (1 - wobble01 + k * 0.09) % 1;
-          return (
-            <mesh
-              key={`wobble-feather-${k}`}
-              position={[
-                figureEightX + Math.sin(k * 2.6 + sim.phase * 2.2) * (0.7 + fall * 1.5),
-                6.4 - fall * 3.6,
-                BOSS_Z + 2,
-              ]}
-              rotation={[sim.phase * 3 + k, 0, k * 1.4]}
-              scale={[1, 0.42, 0.18]}
-            >
-              <sphereGeometry args={[0.15, 8, 6]} />
-              <meshBasicMaterial color="#4c1d95" transparent opacity={0.9 * wobble01} depthWrite={false} />
-            </mesh>
-          );
-        })}
       {/* Telegraf gimmick: boss bercahaya merah berdenyut */}
       {sim.gimmickPhase === 'telegraph' && (
         <mesh position={[0, 3.6, BOSS_Z + 1.2]}>
@@ -2377,14 +2231,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           berkumpul di mulut sebelum menembak. */}
       {sim.gimmickKind === 'hole' && sim.gimmickPhase === 'telegraph' && (
         <group>
-          {/* Dada boss mengembang pelan seperti menarik napas sebelum menembak */}
-          <mesh
-            position={[figureEightX, 5.35 + figureEightY, BOSS_Z + 1.05]}
-            scale={[0.95 + laserLock01 * 0.38 + Math.sin(sim.phase * 5) * 0.03, 0.8 + laserLock01 * 0.3, 0.4]}
-          >
-            <sphereGeometry args={[1, 16, 12]} />
-            <meshBasicMaterial color="#6d28d9" transparent opacity={0.22 + laserLock01 * 0.3} depthWrite={false} />
-          </mesh>
+          
           {/* Percikan kecil berkumpul di kedua sudut mulut */}
           {[-1, 1].map((side) =>
             [0, 1, 2].map((k) => {
@@ -2492,39 +2339,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             </group>
           );
         })()}
-      {/* Awal gelombang / anak buah tiba: cincin debu kecil mengembang
-          dari mulut gua; mulut gua berkilau samar sebentar. */}
-      {sim.waveRingT > 0 &&
-        (() => {
-          const p01 = 1 - sim.waveRingT / 1.25;
-          return (
-            <group>
-              <mesh position={[0, 3.9, BOSS_Z + 2.1 + p01 * 1.6]}>
-                <torusGeometry args={[0.9 + p01 * 3.1, 0.09 + p01 * 0.12, 8, 40]} />
-                <meshBasicMaterial color="#d6d3d1" transparent opacity={0.42 * (1 - p01)} depthWrite={false} />
-              </mesh>
-              <mesh position={[0, 0.06, BOSS_Z + 3.4]} rotation={[-Math.PI / 2, 0, 0]}>
-                <ringGeometry args={[0.7 + p01 * 2.6, 1.0 + p01 * 2.6, 36]} />
-                <meshBasicMaterial
-                  color="#e7e5e4"
-                  transparent
-                  opacity={0.36 * (1 - p01)}
-                  side={2}
-                  depthWrite={false}
-                />
-              </mesh>
-              <mesh position={[0, 4.75, BOSS_Z + 1.95]} scale={[1.6, 1.25, 0.4]}>
-                <sphereGeometry args={[0.55 + Math.sin(p01 * Math.PI) * 0.35, 16, 12]} />
-                <meshBasicMaterial
-                  color="#fda4af"
-                  transparent
-                  opacity={0.4 * Math.sin(Math.min(1, p01) * Math.PI)}
-                  depthWrite={false}
-                />
-              </mesh>
-            </group>
-          );
-        })()}
+      
       {/* Pengumuman serbuan: teks bingkai-aman yang menyusut otomatis
           agar muat utuh di bingkai aman HP/tablet. */}
       {sim.serbuanT > 0 &&
@@ -2638,10 +2453,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             const spinT = sim.minionSpinT[i] ?? 0;
             const fallT = sim.minionFallT[i] ?? -1;
             const fall01 = fallT >= 0 ? Math.min(1, fallT / 0.85) : 0;
-            const cuitP = telegraph
-              ? Math.min(1, Math.max(0, (1.2 - Math.max(0, sim.gimmickPhaseT) - i * 0.16) / 0.55))
-              : 0;
-            const cuitEnv = Math.sin(cuitP * Math.PI);
             // Pengintai jalur: anak buah pertama terbang lebih dulu
             // mengitari jalur target sekali, lalu kembali ke mulut gua
             // sebelum gelombang menyerbu (visual saja).
@@ -2721,34 +2532,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
                       </mesh>
                     );
                   })}
-                {/* Kicau sebelum menyerbu: gelembung "cuit" mengembang
-                    lalu hilang di atas tiap anak buah yang berkumpul.
-                    Teks memakai SafeFloatingText (muat utuh bingkai aman). */}
-                {telegraph && cuitEnv > 0.04 && (
-                  <group>
-                    <mesh
-                      position={[gatherX, 3.55 + cuitEnv * 0.18, sim.gimmickZ + (i % 2) * 0.7]}
-                      scale={[0.85 * cuitEnv + 0.1, 0.52 * cuitEnv + 0.08, 0.16]}
-                    >
-                      <sphereGeometry args={[1, 14, 10]} />
-                      <meshBasicMaterial color="#f5f3ff" transparent opacity={0.88 * cuitEnv} depthWrite={false} />
-                    </mesh>
-                    <mesh
-                      position={[gatherX, 3.55 + cuitEnv * 0.18 - 0.48 * cuitEnv, sim.gimmickZ + (i % 2) * 0.7]}
-                      rotation={[Math.PI, 0, 0]}
-                    >
-                      <coneGeometry args={[0.14, 0.3, 8]} />
-                      <meshBasicMaterial color="#f5f3ff" transparent opacity={0.88 * cuitEnv} depthWrite={false} />
-                    </mesh>
-                    <SafeFloatingText
-                      text="cuit"
-                      color="#4c1d95"
-                      position={[gatherX, 3.55 + cuitEnv * 0.18, sim.gimmickZ + (i % 2) * 0.7 + 0.22]}
-                      opacity={cuitEnv}
-                      baseHeight={0.52 * cuitEnv + 0.12}
-                    />
-                  </group>
-                )}
+                
                 {/* Jejak angin tipis di belakang anak buah selama menyerbu */}
                 {!telegraph &&
                   [0, 1, 2].map((k) => (
@@ -2809,7 +2593,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
                 >
                   {/* Anak buah penyerbu = aset MiniBat ASLI pemain, lengkap
                       termasuk tangan dan kaki kecilnya */}
-                  <MiniBat animPhase={sim.phase * (fold01 > 0.5 ? 0.7 : 1.7 + i * 0.35) + i * 1.7} />
+                  <MiniBat animPhase={(sim.minionWingPhase[i] ?? 0) + i * 1.7} />
                   {[-1, 1].map((side) => (
                     <mesh key={`atk-hand-${side}`} position={[side * 0.3, 0.48, 0.16]}>
                       <sphereGeometry args={[0.07, 8, 8]} />
@@ -2905,23 +2689,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             <meshStandardMaterial color="#3f6212" roughness={1} />
           </mesh>
         </group>
-      ))}
-      {/* Jejak bulu anak buah yang menukik: jatuh pelan dan memudar */}
-      {sim.featherTrail.map((feather, i) => (
-        <mesh
-          key={`feather-trail-${i}`}
-          position={[feather.x, feather.y, feather.z]}
-          rotation={[sim.phase * 2.4 + feather.seed, 0, feather.seed]}
-          scale={[1, 0.42, 0.18]}
-        >
-          <sphereGeometry args={[0.11, 8, 6]} />
-          <meshBasicMaterial
-            color="#701a75"
-            transparent
-            opacity={0.85 * Math.max(0, 1 - feather.age / 1.6)}
-            depthWrite={false}
-          />
-        </mesh>
       ))}
       {/* Sesudah menyerbu: anak buah berputar mengelilingi boss, hinggap
           sebentar di stalagmit kecil (kaki bergeser, sayap dirapikan),
@@ -3030,26 +2797,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
                     </mesh>
                   );
                 })}
-              {/* Hinggap: paruh membersihkan sayap + ekor bergoyang pelan */}
-              {groom01 > 0.05 && (
-                <group>
-                  <mesh
-                    position={[groomSide * 0.34, 0.62 + Math.sin(sim.phase * 8 + i * 2) * 0.09, 0.24]}
-                    rotation={[0.7, 0, groomSide * -0.9]}
-                  >
-                    <coneGeometry args={[0.06, 0.22, 8]} />
-                    <meshStandardMaterial color="#f59e0b" roughness={0.7} transparent opacity={groom01} />
-                  </mesh>
-                  <mesh
-                    position={[Math.sin(sim.phase * 3.4 + i * 1.8) * 0.14, 0.16, -0.34]}
-                    rotation={[1.15, 0, Math.sin(sim.phase * 3.4 + i * 1.8) * 0.45]}
-                    scale={[0.5, 1, 0.18]}
-                  >
-                    <coneGeometry args={[0.16, 0.5, 8]} />
-                    <meshStandardMaterial color="#4a044e" roughness={0.9} transparent opacity={groom01} />
-                  </mesh>
-                </group>
-              )}
+              
             </group>
           );
         })}
@@ -3091,19 +2839,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
                   depthWrite={false}
                 />
               </mesh>
-              {/* Kawah bekas laser menyala redup beberapa detik sesudah
-                  tembakan, lalu asap tipis melingkar naik sebentar. */}
-              {sim.holeAge < 3.2 && (
-                <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.45, 1]}>
-                  <circleGeometry args={[0.72, 24]} />
-                  <meshBasicMaterial
-                    color="#f97316"
-                    transparent
-                    opacity={0.34 * Math.max(0, 1 - sim.holeAge / 3.2) * (0.75 + Math.sin(sim.phase * 6) * 0.25)}
-                    depthWrite={false}
-                  />
-                </mesh>
-              )}
+              
               {sim.holeAge > 0.5 &&
                 sim.holeAge < 4.2 &&
                 [0, 1, 2, 3].map((k) => {
@@ -3260,7 +2996,13 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           </mesh>
           <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.45, 1]}>
             <ringGeometry args={[0.82, 1.0, 26]} />
-            <meshBasicMaterial color="#3f3f46" transparent opacity={0.85} side={2} depthWrite={false} />
+            <meshBasicMaterial
+              color={c.age < 6 ? '#7c2d12' : '#3f3f46'}
+              transparent
+              opacity={c.age < 6 ? 0.55 + Math.sin(sim.phase * 1.4 + i * 1.7) * 0.3 * Math.max(0, 1 - c.age / 6) : 0.85}
+              side={2}
+              depthWrite={false}
+            />
           </mesh>
           {c.age < 4.5 && (
             <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.45, 1]}>
@@ -3268,7 +3010,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
               <meshBasicMaterial
                 color="#ea580c"
                 transparent
-                opacity={0.26 * Math.max(0, 1 - c.age / 4.5) * (0.75 + Math.sin(sim.phase * 5 + i) * 0.25)}
+                opacity={0.26 * Math.max(0, 1 - c.age / 4.5) * (0.7 + Math.sin(sim.phase * 1.4 + i * 1.7) * 0.3)}
                 depthWrite={false}
               />
             </mesh>
@@ -3277,7 +3019,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           {[-0.5, -0.25, 0, 0.25, 0.5].map((off, k) => (
             <mesh key={`crater-seam-${k}`} position={[off, 0.065, Math.sin(k * 2.4 + i) * 0.34]} rotation={[0, 0.5 + Math.sin(k * 1.9) * 0.55, 0]}>
               <boxGeometry args={[0.32, 0.022, 0.07]} />
-              <meshBasicMaterial color={c.age < 3 ? '#f97316' : c.age < 5 ? '#991b1b' : '#09090b'} transparent opacity={0.92} depthWrite={false} />
+              <meshBasicMaterial color={c.age < 3 ? '#f97316' : c.age < 5 ? '#991b1b' : '#09090b'} transparent opacity={c.age < 5 ? 0.62 + Math.sin(sim.phase * 1.4 + i * 1.7 + k * 0.5) * 0.3 * Math.max(0, 1 - c.age / 5) : 0.92} depthWrite={false} />
             </mesh>
           ))}
           {c.age < 5 &&
@@ -3291,412 +3033,9 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
                 </mesh>
               ) : null;
             })}
-          {/* Asap tipis melingkar naik sebentar sesudah kawah mendingin */}
-          {c.age > 2.2 &&
-            c.age < 6 &&
-            [0, 1, 2].map((k) => {
-              const cyc = (sim.phase * 0.55 + k * 0.34 + i * 0.31) % 1;
-              return (
-                <mesh
-                  key={k}
-                  position={[
-                    Math.cos(sim.phase * 2.6 + k * 1.7 + cyc * 4.2) * (0.12 + cyc * 0.28),
-                    0.25 + cyc * 0.95,
-                    Math.sin(sim.phase * 2.6 + k * 1.7 + cyc * 4.2) * (0.17 + cyc * 0.4),
-                  ]}
-                  scale={0.14 + cyc * 0.22}
-                >
-                  <sphereGeometry args={[1, 9, 7]} />
-                  <meshStandardMaterial
-                    color="#a8a29e"
-                    transparent
-                    opacity={0.32 * (1 - cyc) * Math.max(0, 1 - (c.age - 2.2) / 3.8)}
-                    roughness={1}
-                    depthWrite={false}
-                  />
-                </mesh>
-              );
-            })}
+          
         </group>
       ))}
-      {/* Kelelawar kecil latar beterbangan melingkar jauh di belakang;
-          menoleh serentak ke boss saat raungan serbuan, dan berkicau
-          serentak sebagai balasan ejekan boss (visual saja). */}
-      {[-3.6, 3.6, -3.1].map((x, i) => {
-        const bx = x + Math.cos(sim.phase * 0.7 + i * 2.1) * 0.55;
-        const by = 3.2 + Math.sin(sim.phase * 2 + i * 2.1) * 0.4;
-        const bz = -8 - i * 7 + Math.sin(sim.phase * 0.7 + i * 2.1) * 0.8;
-        const chirpEnv = sim.tauntT > 0 ? Math.sin(Math.min(1, Math.max(0, 1 - sim.tauntT / 1.6)) * Math.PI) : 0;
-        return (
-          <group key={`mini-${i}`}>
-            <group
-              position={[bx, by, bz]}
-              rotation={[
-                0,
-                sim.gimmickKind === 'minion' && sim.gimmickPhase === 'telegraph'
-                  ? x < 0
-                    ? 0.7
-                    : -0.7
-                  : Math.sin(sim.phase * 0.7 + i * 2.1) * 0.5,
-                0,
-              ]}
-              scale={1.15}
-            >
-              <MiniBat animPhase={sim.phase + i} />
-            </group>
-            {chirpEnv > 0.05 && (
-              <group>
-                <mesh position={[bx, by + 1.0, bz]} scale={[0.55 * chirpEnv + 0.08, 0.36 * chirpEnv + 0.06, 0.13]}>
-                  <sphereGeometry args={[1, 12, 9]} />
-                  <meshBasicMaterial color="#f5f3ff" transparent opacity={0.85 * chirpEnv} depthWrite={false} />
-                </mesh>
-                <SafeFloatingText
-                  text="cuit"
-                  color="#4c1d95"
-                  position={[bx, by + 1.0, bz + 0.18]}
-                  opacity={chirpEnv}
-                  baseHeight={0.34 * chirpEnv + 0.08}
-                />
-              </group>
-            )}
-          </group>
-        );
-      })}
-      {/* Kedalaman gua: lapisan kedua stalaktit jauh di latar belakang
-          bergoyang sangat pelan; sesekali siluet kelelawar kecil
-          melintas jauh di latar. */}
-      {(
-        [
-          [-4.1, 2.6, -25],
-          [-3.2, 1.8, -27.5],
-          [3.3, 2.2, -26],
-          [4.2, 3.0, -24.5],
-          [-1.9, 1.35, -28.5],
-          [2.0, 1.5, -28],
-        ] as Array<[number, number, number]>
-      ).map(([sx, len, sz], i) => (
-        <group
-          key={`far-stalactite-${i}`}
-          position={[sx, 6.65, sz]}
-          rotation={[0, 0, Math.sin(sim.phase * 0.32 + i * 1.9) * 0.022]}
-        >
-          <mesh position={[0, -len / 2, 0]} rotation={[Math.PI, 0, 0]}>
-            <coneGeometry args={[0.52, len, 7]} />
-            <meshStandardMaterial color="#292524" roughness={1} />
-          </mesh>
-        </group>
-      ))}
-      {(() => {
-        const cyc = (sim.t % 13) / 13;
-        if (cyc >= 0.27) return null;
-        const p01 = cyc / 0.27;
-        const dir = Math.floor(sim.t / 13) % 2 === 0 ? 1 : -1;
-        const bx = dir * (-4.6 + p01 * 9.2);
-        const by = 5.15 + Math.sin(p01 * Math.PI * 3) * 0.28;
-        const flap = Math.sin(sim.phase * 13) * 0.65;
-        return (
-          <group position={[bx, by, -26.5]} scale={0.85}>
-            <mesh scale={[0.32, 0.42, 0.22]}>
-              <sphereGeometry args={[1, 10, 8]} />
-              <meshBasicMaterial color="#0c0a09" />
-            </mesh>
-            {[-1, 1].map((side) => (
-              <mesh
-                key={side}
-                position={[side * 0.55, 0.12 + flap * 0.18, 0]}
-                rotation={[0, 0, side * (0.25 + flap * 0.55)]}
-                scale={[0.62, 0.16, 0.04]}
-              >
-                <sphereGeometry args={[1, 10, 8]} />
-                <meshBasicMaterial color="#0c0a09" />
-              </mesh>
-            ))}
-          </group>
-        );
-      })()}
-      {/* Suasana gua berlapis: seberkas cahaya dari retakan langit-langit
-          bergerak sangat pelan di atas lantai dengan partikel debu
-          beterbangan di dalam berkas; tetesan air dari stalaktit jatuh
-          ke genangan kecil dan membentuk riak yang mengembang lalu
-          hilang; bayangan sayap boss di dinding; lumut bercahaya redup. */}
-      {(() => {
-        const shaftX = Math.sin(sim.phase * 0.07) * 1.55;
-        const shaftZ = -12.5 + Math.cos(sim.phase * 0.052) * 1.8;
-        return (
-          <group>
-            {/* Retakan langit-langit sumber berkas */}
-            {[0, 1, 2, 3].map((k) => (
-              <mesh
-                key={`ceil-crack-${k}`}
-                position={[shaftX + 0.85 + (k - 1.5) * 0.34, 6.52, shaftZ + Math.sin(k * 2.2) * 0.22]}
-                rotation={[0, k * 0.7, 0]}
-              >
-                <boxGeometry args={[0.42, 0.03, 0.07]} />
-                <meshBasicMaterial color="#fef9c3" transparent opacity={0.75} depthWrite={false} />
-              </mesh>
-            ))}
-            {/* Berkas miring dari retakan ke lantai */}
-            <mesh position={[shaftX + 0.42, 3.25, shaftZ]} rotation={[0, 0, 0.13]}>
-              <cylinderGeometry args={[0.45, 0.85, 6.6, 18, 1, true]} />
-              <meshBasicMaterial color="#fef3c7" transparent opacity={0.045} depthWrite={false} side={2} />
-            </mesh>
-            <mesh position={[shaftX, 0.035, shaftZ]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.5, 1]}>
-              <circleGeometry args={[0.85, 26]} />
-              <meshBasicMaterial color="#fde68a" transparent opacity={0.08} depthWrite={false} />
-            </mesh>
-            {/* Partikel debu beterbangan di dalam berkas */}
-            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => {
-              const drift = (sim.phase * 0.045 + k * 0.13) % 1;
-              return (
-                <mesh
-                  key={`shaft-dust-${k}`}
-                  position={[
-                    shaftX + 0.75 - drift * 0.85 + Math.sin(sim.phase * 0.9 + k * 2.4) * 0.32,
-                    6.1 - drift * 5.7,
-                    shaftZ + Math.cos(sim.phase * 0.7 + k * 1.9) * 0.42,
-                  ]}
-                >
-                  <sphereGeometry args={[0.032, 7, 6]} />
-                  <meshBasicMaterial
-                    color="#fef9c3"
-                    transparent
-                    opacity={0.65 * Math.sin(drift * Math.PI)}
-                    depthWrite={false}
-                  />
-                </mesh>
-              );
-            })}
-          </group>
-        );
-      })()}
-      {/* Siluet kelelawar kecil melintas di depan berkas cahaya;
-          bayangannya melintas di lantai gua. */}
-      {(() => {
-        const cyc = (sim.t % 17) / 17;
-        if (cyc >= 0.16) return null;
-        const p01 = cyc / 0.16;
-        const dir = Math.floor(sim.t / 17) % 2 === 0 ? 1 : -1;
-        const shaftX = Math.sin(sim.phase * 0.07) * 1.55;
-        const shaftZ = -12.5 + Math.cos(sim.phase * 0.052) * 1.8;
-        const bx = shaftX + dir * (-2.6 + p01 * 5.2);
-        const by = 3.6 + Math.sin(p01 * Math.PI * 2.5) * 0.35;
-        const flap = Math.sin(sim.phase * 14) * 0.7;
-        return (
-          <group>
-            <group position={[bx, by, shaftZ + 0.6]} scale={0.95}>
-              <mesh scale={[0.3, 0.4, 0.2]}>
-                <sphereGeometry args={[1, 10, 8]} />
-                <meshBasicMaterial color="#0c0a09" />
-              </mesh>
-              {[-1, 1].map((side) => (
-                <mesh
-                  key={side}
-                  position={[side * 0.52, 0.1 + flap * 0.16, 0]}
-                  rotation={[0, 0, side * (0.25 + flap * 0.55)]}
-                  scale={[0.58, 0.15, 0.04]}
-                >
-                  <sphereGeometry args={[1, 10, 8]} />
-                  <meshBasicMaterial color="#0c0a09" />
-                </mesh>
-              ))}
-            </group>
-            <mesh position={[bx + 0.35, 0.045, shaftZ + 0.9]} rotation={[-Math.PI / 2, 0, dir * 0.4]} scale={[1.5, 0.55, 1]}>
-              <circleGeometry args={[0.55, 18]} />
-              <meshBasicMaterial color="#09090b" transparent opacity={0.38 * Math.sin(p01 * Math.PI)} depthWrite={false} />
-            </mesh>
-          </group>
-        );
-      })()}
-      {([[-3.4, -7], [3.5, -12], [-3.2, -17], [2.9, -5]] as Array<[number, number]>).map(([dx, dz], i) => {
-        const cyc = (sim.phase * 0.42 + i * 0.27) % 1;
-        const falling = cyc < 0.8;
-        const ripple01 = falling ? 0 : (cyc - 0.8) / 0.2;
-        return (
-          <group key={`drip-${i}`}>
-            {/* Genangan kecil di lantai bawah stalaktit */}
-            <mesh position={[dx, 0.028, dz]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.45, 1]}>
-              <circleGeometry args={[0.42, 22]} />
-              <meshStandardMaterial color="#0c4a6e" roughness={0.15} metalness={0.35} transparent opacity={0.82} />
-            </mesh>
-            {falling && (
-              <mesh position={[dx, 6.25 - (cyc / 0.8) * 6.05, dz]} scale={[0.045, 0.11, 0.045]}>
-                <sphereGeometry args={[1, 8, 8]} />
-                <meshBasicMaterial color="#7dd3fc" transparent opacity={0.85} depthWrite={false} />
-              </mesh>
-            )}
-            {/* Riak memantulkan kilau kristal ungu di genangan */}
-            {!falling && (
-              <mesh position={[dx + 0.12, 0.06, dz + 0.1]} rotation={[sim.phase * 3 + i, sim.phase * 2, 0]}>
-                <octahedronGeometry args={[0.07 * (1 - ripple01 * 0.5), 0]} />
-                <meshBasicMaterial color="#c084fc" transparent opacity={0.9 * (1 - ripple01)} depthWrite={false} />
-              </mesh>
-            )}
-            {!falling &&
-              [0, 1].map((ring) => {
-                const r01 = Math.max(0, Math.min(1, ripple01 - ring * 0.28));
-                return r01 > 0 ? (
-                  <mesh key={ring} position={[dx, 0.045, dz]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.45, 1]}>
-                    <ringGeometry args={[0.05 + r01 * 0.34, 0.085 + r01 * 0.34, 20]} />
-                    <meshBasicMaterial
-                      color="#bae6fd"
-                      transparent
-                      opacity={0.85 * (1 - r01)}
-                      side={2}
-                      depthWrite={false}
-                    />
-                  </mesh>
-                ) : null;
-              })}
-          </group>
-        );
-      })}
-      {flipSmooth < 0.6 &&
-        [-1, 1].map((side) => (
-          <mesh
-            key={`wingshadow-${side}`}
-            position={[
-              side * 4.32,
-              3.5 + Math.sin(sim.phase * 0.85 + side) * 0.4,
-              -15 + Math.sin(sim.phase * 0.5 + side * 2) * 1.6,
-            ]}
-            rotation={[0, 0, side * (0.3 + Math.sin(sim.phase * 0.85) * 0.18)]}
-            scale={[0.07, 0.55, 1.8]}
-          >
-            <sphereGeometry args={[1, 14, 10]} />
-            <meshBasicMaterial color="#09090b" transparent opacity={0.3 * (1 - flipSmooth)} depthWrite={false} />
-          </mesh>
-        ))}
-      {/* Cahaya mulut gua di ujung koridor berdenyut sangat pelan
-          seperti napas gua (di belakang boss raksasa). */}
-      <mesh position={[0, 4.1, BOSS_Z - 1.15]} scale={[1, 1.12, 1]}>
-        <circleGeometry args={[3.15 + Math.sin(sim.phase * 0.55) * 0.14, 36]} />
-        <meshBasicMaterial
-          color="#fde68a"
-          transparent
-          opacity={0.1 + (0.5 + 0.5 * Math.sin(sim.phase * 0.55)) * 0.09}
-          depthWrite={false}
-        />
-      </mesh>
-      {/* Aliran air kecil di kedua tepi gua: pita air tipis dengan
-          kilau yang mengalir pelan ke arah Raka. */}
-      {[-1, 1].map((side) => (
-        <group key={`edge-stream-${side}`}>
-          <mesh position={[side * 3.82, 0.035, -10]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[0.34, 26]} />
-            <meshStandardMaterial color="#0c4a6e" roughness={0.15} metalness={0.35} transparent opacity={0.78} />
-          </mesh>
-          {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => {
-            const flowZ = -21 + ((sim.scroll * 0.55 + k * 3.1 + (side > 0 ? 1.4 : 0)) % 24);
-            return (
-              <mesh key={`stream-glint-${k}`} position={[side * 3.82 + Math.sin(k * 2.2 + sim.phase) * 0.06, 0.055, flowZ]} rotation={[-Math.PI / 2, 0, 0]} scale={[0.5, 1.8, 1]}>
-                <circleGeometry args={[0.09, 12]} />
-                <meshBasicMaterial color="#bae6fd" transparent opacity={0.35 + Math.max(0, Math.sin(sim.phase * 2.2 + k * 1.9)) * 0.45} depthWrite={false} />
-              </mesh>
-            );
-          })}
-        </group>
-      ))}
-      {/* Lumut lantai di tepi jalur bergoyang sebentar saat Raka lewat
-          di dekatnya, lalu kembali diam. */}
-      {([-3.05, -1.28, 1.28, 3.05] as number[]).map((mx, i) => {
-        const near01 = Math.max(0, 1 - Math.abs(sim.laneX - mx) / 1.5);
-        const sway = Math.sin(sim.phase * 7 + i * 1.8) * (0.04 + near01 * 0.3);
-        return (
-          <group key={`floor-moss-${i}`} position={[mx, 0, RAKA_Z - 0.55 + (i % 2) * 1.15]} rotation={[sway * 0.7, 0, sway]}>
-            {[0, 1, 2].map((k) => (
-              <mesh key={k} position={[(k - 1) * 0.13, 0.11 + (k % 2) * 0.05, (k - 1) * 0.07]} rotation={[0.18, 0, (k - 1) * 0.35]}>
-                <coneGeometry args={[0.075, 0.3 + (k % 2) * 0.12, 7]} />
-                <meshStandardMaterial color="#166534" emissive="#22c55e" emissiveIntensity={0.14 + near01 * 0.4} roughness={1} />
-              </mesh>
-            ))}
-            <mesh position={[0, 0.035, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.35, 1]}>
-              <circleGeometry args={[0.24, 16]} />
-              <meshStandardMaterial color="#14532d" roughness={1} transparent opacity={0.9} />
-            </mesh>
-          </group>
-        );
-      })}
-      {/* Jamur bercahaya di dinding berdenyut mengikuti irama kepakan boss */}
-      {([[-4.28, 0.85, -6.5], [4.28, 1.5, -9.5], [-4.28, 1.9, -13.5], [4.28, 0.8, -15.5], [-4.28, 1.2, -19]] as Array<[number, number, number]>).map(([mx, my, mz], i) => {
-        const pulse = 0.5 + 0.5 * Math.sin(sim.bossWingPhase * Math.PI * 2 + i * 0.9);
-        return (
-          <group key={`glow-mushroom-${i}`} position={[mx, my, mz]}>
-            <mesh position={[mx < 0 ? 0.1 : -0.1, -0.14, 0]} rotation={[0, 0, mx < 0 ? -0.5 : 0.5]}>
-              <cylinderGeometry args={[0.045, 0.065, 0.3, 7]} />
-              <meshStandardMaterial color="#e7e5e4" roughness={0.9} />
-            </mesh>
-            <mesh scale={[0.24 + pulse * 0.05, 0.15 + pulse * 0.035, 0.24 + pulse * 0.05]}>
-              <sphereGeometry args={[1, 12, 9]} />
-              <meshStandardMaterial color="#155e75" emissive="#22d3ee" emissiveIntensity={0.35 + pulse * 1.15} roughness={0.5} />
-            </mesh>
-            <mesh scale={[0.34 + pulse * 0.12, 0.22 + pulse * 0.07, 0.34 + pulse * 0.12]}>
-              <sphereGeometry args={[1, 12, 9]} />
-              <meshBasicMaterial color="#67e8f9" transparent opacity={0.08 + pulse * 0.14} depthWrite={false} />
-            </mesh>
-          </group>
-        );
-      })}
-      {/* Aliran air tipis merambat turun di dinding + jejak basah berkilau */}
-      {[-1, 1].map((side) => {
-        const cyc = (sim.phase * 0.11 + (side > 0 ? 0.45 : 0)) % 1;
-        const headY = 5.6 - cyc * 4.6;
-        return (
-          <group key={`wall-stream-${side}`}>
-            <mesh position={[side * 4.3, (5.7 + headY) / 2, side < 0 ? -11.5 : -14.5]} scale={[0.035, Math.max(0.1, (5.7 - headY) / 2), 0.09]}>
-              <sphereGeometry args={[1, 8, 8]} />
-              <meshBasicMaterial color="#bae6fd" transparent opacity={0.4} depthWrite={false} />
-            </mesh>
-            <mesh position={[side * 4.3, headY, side < 0 ? -11.5 : -14.5]} scale={[0.055, 0.13, 0.075]}>
-              <sphereGeometry args={[1, 8, 8]} />
-              <meshBasicMaterial color="#e0f2fe" transparent opacity={0.85} depthWrite={false} />
-            </mesh>
-            {[0, 1, 2].map((k) => (
-              <mesh
-                key={`wet-glint-${k}`}
-                position={[side * 4.29, 5.3 - k * 1.35 - cyc * 0.4, (side < 0 ? -11.5 : -14.5) + (k - 1) * 0.16]}
-                scale={[0.03, 0.42, 0.07]}
-              >
-                <sphereGeometry args={[1, 8, 8]} />
-                <meshBasicMaterial color="#7dd3fc" transparent opacity={0.16 + Math.max(0, Math.sin(sim.phase * 2.4 + k * 2 + side)) * 0.22} depthWrite={false} />
-              </mesh>
-            ))}
-          </group>
-        );
-      })}
-      {([[-4.25, 1.25, -8], [4.25, 2.5, -11], [-4.25, 2.7, -15], [4.25, 1.1, -17]] as Array<[number, number, number]>).map(([mx, my, mz], i) => (
-        <mesh key={`moss-${i}`} position={[mx, my, mz]} scale={[0.1, 0.42, 0.75]}>
-          <sphereGeometry args={[1, 12, 10]} />
-          <meshStandardMaterial
-            color="#14532d"
-            emissive="#22c55e"
-            emissiveIntensity={0.22 + Math.max(0, Math.sin(sim.phase * 0.35 + i * 1.9)) * 0.3}
-            roughness={1}
-          />
-        </mesh>
-      ))}
-      {/* Kristal gua berkilau redup di dinding */}
-      {[-3.95, 3.95].map((x, side) =>
-        [-4, -10, -16].map((z, k) => (
-          <mesh key={`${side}-${k}`} position={[x, 1.6 + (k % 2) * 1.1, z]} rotation={[0.4, k, 0.3]}>
-            <octahedronGeometry args={[0.22, 0]} />
-            <meshStandardMaterial
-              color="#a78bfa"
-              emissive="#7c3aed"
-              emissiveIntensity={0.35 + Math.max(0, Math.sin(sim.phase * 1.8 + k * 2 + side * 3)) * 0.7}
-              roughness={0.25}
-            />
-          </mesh>
-        )),
-      )}
-      {/* Stalagmit kecil di lantai antar jalur */}
-      {[-1.25, 1.25].map((x, side) =>
-        [-5, -11, -17].map((z, k) => (
-          <mesh key={`stag-${side}-${k}`} position={[x, 0.3, z + side * 2]} castShadow>
-            <coneGeometry args={[0.24, 0.62 + (k % 2) * 0.22, 7]} />
-            <meshStandardMaterial color="#57534e" roughness={1} />
-          </mesh>
-        )),
-      )}
       {sim.obs.filter((ob) => ob.z < RAKA_Z + 0.35).map((ob) => {
         if (ob.kind === 'boulder')
           return <LaneBoulder key={ob.id} laneIndex={ob.lane} position={[(LANE_X[ob.lane + 1] ?? 0), 0, ob.z]} scale={1.7} />;
@@ -3724,20 +3063,11 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
                   <meshBasicMaterial
                     color={glowColor}
                     transparent
-                    opacity={0.5 + Math.sin(sim.phase * 4 + ob.id) * 0.22}
+                    opacity={0.5 + Math.sin(sim.phase * 1.1 + ob.id) * 0.14}
                     side={2}
                     depthWrite={false}
                   />
                 </mesh>
-                {[0, 1, 2].map((k) => {
-                  const a = sim.phase * 2.6 + k * ((Math.PI * 2) / 3) + ob.id;
-                  return (
-                    <mesh key={k} position={[Math.cos(a) * 0.34, 0.42 + Math.sin(sim.phase * 5 + k * 2) * 0.1, Math.sin(a) * 0.2]}>
-                      <octahedronGeometry args={[0.045, 0]} />
-                      <meshBasicMaterial color={glowColor} transparent opacity={0.9} depthWrite={false} />
-                    </mesh>
-                  );
-                })}
               </group>
             </group>
           );
@@ -3751,20 +3081,22 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
         // Stalaktit baru tumbuh dari atap saat muncul di kejauhan
         // (penuh jauh sebelum tiba di Raka; aturan menunduk tetap sama).
         const grow01 = Math.max(0.3, Math.min(1, (ob.z + 27) / 6));
+        // Goyang sangat pelan, membesar halus saat Raka mendekat;
+        // bergetar halus sepersekian detik tepat saat Raka menunduk
+        // melewatinya (tanpa ayunan bandul sesudahnya).
+        const nearStal01 = Math.max(0, Math.min(1, 1 - Math.abs(RAKA_Z - ob.z) / 14));
+        const duckTremble =
+          sim.rollT >= 0 && Math.abs(ob.z - RAKA_Z) < 1.1 && Math.abs(sim.laneX - (LANE_X[ob.lane + 1] ?? 0)) < 0.95
+            ? Math.sin(sim.phase * 46 + ob.id) * 0.007 * (1 - Math.abs(ob.z - RAKA_Z) / 1.1)
+            : 0;
         return (
           <group key={ob.id} position={[(LANE_X[ob.lane + 1] ?? 0), 0, ob.z]}>
             <group
               position={[0, 6.55, 0]}
               rotation={[
-                Math.sin(sim.phase * 1.6 + ob.id) * 0.012 +
-                  (ob.swingAge !== undefined && ob.swingAge < 2.4
-                    ? Math.sin(ob.swingAge * 4.6) * 0.045 * Math.exp(-ob.swingAge * 1.35)
-                    : 0),
+                Math.sin(sim.phase * 0.9 + ob.id) * 0.006 * (0.35 + nearStal01) + duckTremble,
                 0,
-                Math.sin(sim.phase * 1.3 + ob.id * 1.7) * 0.02 +
-                  (ob.swingAge !== undefined && ob.swingAge < 2.4
-                    ? Math.sin(ob.swingAge * 5.1 + 0.7) * 0.06 * Math.exp(-ob.swingAge * 1.35)
-                    : 0),
+                Math.sin(sim.phase * 0.75 + ob.id * 1.7) * 0.01 * (0.35 + nearStal01) + duckTremble * 1.4,
               ]}
             >
               <group scale={[1.5, grow01, 1.5]}>
@@ -3773,88 +3105,11 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
                 </group>
               </group>
             </group>
-            {/* Retakan kecil di langit-langit saat stalaktit tumbuh */}
-            {grow01 < 1 &&
-              [0.3, 1.5, 2.7, 3.9, 5.1].map((a, i) => (
-                <mesh
-                  key={`ceilcrack-${i}`}
-                  position={[Math.cos(a) * 0.55, 6.47, Math.sin(a) * 0.55]}
-                  rotation={[0, -a, 0]}
-                >
-                  <boxGeometry args={[0.55 * grow01 + 0.15, 0.02, 0.035]} />
-                  <meshBasicMaterial color="#0c0a09" transparent opacity={0.85 * (1 - grow01) + 0.1} depthWrite={false} />
-                </mesh>
-              ))}
-            {/* Debu menetes dari ujung stalaktit */}
-            {[0, 1].map((k) => {
-              const cyc = (sim.phase * 0.9 + k * 0.5 + (ob.id % 5) * 0.17) % 1;
-              return (
-                <mesh key={k} position={[Math.sin(ob.id + k) * 0.15, 1.45 - cyc * 1.25, 0]}>
-                  <sphereGeometry args={[0.03 + cyc * 0.02, 6, 6]} />
-                  <meshBasicMaterial color="#d6d3d1" transparent opacity={0.55 * (1 - cyc)} depthWrite={false} />
-                </mesh>
-              );
-            })}
-            {/* Ujung berkilau samar: jalur menunduk terbaca */}
-            <mesh position={[0, 1.52, 0]}>
-              <sphereGeometry args={[0.09, 10, 8]} />
-              <meshBasicMaterial
-                color="#fde68a"
-                transparent
-                opacity={0.35 + Math.sin(sim.phase * 4 + ob.id) * 0.2}
-                depthWrite={false}
-              />
-            </mesh>
-            {/* Kerah batu di pangkal: sambungan visual ke atap */}
-            <mesh position={[0, 6.35, 0]} scale={[1.25, 0.55, 1.25]}>
-              <dodecahedronGeometry args={[0.55, 0]} />
-              <meshStandardMaterial color="#57493a" roughness={1} />
-            </mesh>
-            {/* Bayangan bergerak di lantai mengikuti stalaktit saat
-                mendekat (makin besar/pekat + bergeser), cincin telegraf. */}
-            {(() => {
-              const near01 = Math.max(0, Math.min(1, (ob.z + 18) / 19));
-              return (
-                <mesh
-                  position={[Math.sin(sim.phase * 1.3 + ob.id * 1.7) * 0.1 * near01, 0.03, -0.35 + near01 * 0.5]}
-                  rotation={[-Math.PI / 2, 0, 0]}
-                  scale={[0.8 + near01 * 0.45, 1.15 + near01 * 0.6, 1]}
-                >
-                  <circleGeometry args={[0.62, 22]} />
-                  <meshBasicMaterial color="#0c0a09" transparent opacity={0.28 + near01 * 0.24} depthWrite={false} />
-                </mesh>
-              );
-            })()}
-            {/* Ujung meneteskan air ke genangan mungil beriak di lantai */}
-            {(() => {
-              const cyc = (sim.phase * 0.55 + (ob.id % 7) * 0.19) % 1;
-              const fall01 = Math.min(1, cyc / 0.62);
-              const ripple01 = Math.max(0, (cyc - 0.62) / 0.38);
-              return (
-                <group>
-                  <mesh position={[0.18, 0.032, 0.3]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.4, 1]}>
-                    <circleGeometry args={[0.24, 18]} />
-                    <meshStandardMaterial color="#0c4a6e" roughness={0.15} metalness={0.3} transparent opacity={0.75} />
-                  </mesh>
-                  {fall01 < 1 && (
-                    <mesh position={[0.18, 1.46 - fall01 * fall01 * 1.4, 0.3]} scale={[0.04, 0.1, 0.04]}>
-                      <sphereGeometry args={[1, 8, 8]} />
-                      <meshBasicMaterial color="#7dd3fc" transparent opacity={0.9} depthWrite={false} />
-                    </mesh>
-                  )}
-                  {ripple01 > 0 &&
-                    [0, 1].map((ring) => {
-                      const r01 = Math.max(0, Math.min(1, ripple01 - ring * 0.3));
-                      return r01 > 0 ? (
-                        <mesh key={`puddle-ripple-${ring}`} position={[0.18, 0.048, 0.3]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.4, 1]}>
-                          <ringGeometry args={[0.04 + r01 * 0.17, 0.07 + r01 * 0.17, 18]} />
-                          <meshBasicMaterial color="#bae6fd" transparent opacity={0.85 * (1 - r01)} side={2} depthWrite={false} />
-                        </mesh>
-                      ) : null;
-                    })}
-                </group>
-              );
-            })()}
+            
+            
+            
+            
+            
             <mesh position={[0, 0.045, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.5, 1]}>
               <ringGeometry args={[0.62, 0.78, 22]} />
               <meshBasicMaterial color="#facc15" transparent opacity={0.75} side={2} depthWrite={false} />
@@ -3862,28 +3117,8 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           </group>
         );
       })}
-      {/* Hembusan debu tipis dari ujung stalaktit yang berhasil ditundukki */}
-      {sim.dustPuffs.map((puff, i) => (
-        <group key={`dustpuff-${i}`} position={[puff.x, 1.5, puff.z]}>
-          {[0, 1, 2].map((k) => (
-            <mesh
-              key={k}
-              position={[(k - 1) * 0.22 * (0.4 + puff.age), puff.age * 0.25 - k * 0.06, puff.age * 0.5]}
-              scale={0.12 + puff.age * 0.4}
-            >
-              <sphereGeometry args={[1, 9, 7]} />
-              <meshBasicMaterial color="#d6d3d1" transparent opacity={0.45 * Math.max(0, 1 - puff.age / 0.9)} depthWrite={false} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-      {/* Jejak cahaya kristal bertahan sejenak lalu memudar. */}
-      {sim.crystalTrail.map((c, i) => (
-        <mesh key={`crystal-trail-${i}`} position={[c.x, c.y, c.z]} rotation={[sim.phase * 4 + i, sim.phase * 3, 0]}>
-          <octahedronGeometry args={[0.13 * (1 - c.age / 0.5) + 0.03, 0]} />
-          <meshBasicMaterial color="#c084fc" transparent opacity={0.75 * Math.max(0, 1 - c.age / 0.5)} depthWrite={false} />
-        </mesh>
-      ))}
+      
+      
       {/* Lemparan kena: kilau menumpuk menjadi bintang kecil yang
           bertahan sebentar; kena 3x beruntun berkilau lebih terang. */}
       {sim.hitStarFx.map((hs, i) => {
@@ -3971,38 +3206,10 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
       })}
       {sim.projs.map((p) => {
         const f = Math.min(1, p.flight);
-        const targetX = p.lane * 0.9;
         const [x, y, z] = projPos(p);
         return (
           <group key={p.id}>
-            {/* Jejak gerak: kapak/tombak/kristal meninggalkan sisa lintasan */}
-            {(p.weapon === 'crystal' ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4, 5]).map((k) => {
-              const tf = Math.max(0, f - k * (p.weapon === 'crystal' ? 0.03 : 0.04));
-              // Jejak tipis sesuai amunisi: kapak berputar (titik lebar
-              // bergeser melengkung), tombak lurus (titik kecil segaris),
-              // kristal kilau pelangi sangat tipis.
-              const rainbow = ['#fda4af', '#fdba74', '#fde68a', '#86efac', '#67e8f9', '#a5b4fc', '#f0abfc', '#fda4af'];
-              const sway = p.weapon === 'axe' ? Math.sin(tf * Math.PI * 6) * 0.14 : 0;
-              return (
-                <mesh
-                  key={k}
-                  position={[
-                    p.fromX + (targetX - p.fromX) * tf + sway,
-                    p.fromY + (BOSS_TARGET_Y - p.fromY) * tf + Math.sin(tf * Math.PI) * 1.5 + (p.weapon === 'axe' ? Math.cos(tf * Math.PI * 6) * 0.1 : 0),
-                    p.fromZ + (BOSS_Z + 1.4 - p.fromZ) * tf,
-                  ]}
-                  scale={p.weapon === 'spear' ? [0.55, 0.55, 2.4] : p.weapon === 'axe' ? [1.5, 0.7, 1] : [1, 1, 1]}
-                >
-                  <sphereGeometry args={[Math.max(0.02, 0.09 - k * 0.014), 8, 8]} />
-                  <meshBasicMaterial
-                    color={p.weapon === 'crystal' ? (rainbow[k - 1] ?? '#67e8f9') : p.weapon === 'axe' ? '#d6d3d1' : '#a7f3d0'}
-                    transparent
-                    opacity={p.weapon === 'crystal' ? Math.max(0.04, 0.34 - k * 0.04) : Math.max(0.05, 0.52 - k * 0.1)}
-                    depthWrite={false}
-                  />
-                </mesh>
-              );
-            })}
+            
             <ThrowableWeapon
               weaponType={p.weapon}
               position={[x, y, z]}
@@ -4035,6 +3242,8 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
         position={[
           sim.laneX,
           (sim.jumpT >= 0 ? Math.sin(Math.min(1, sim.jumpT) * Math.PI) * (REF.bat.jumpHeight - 0.73) : 0) +
+            // Dada naik-turun mengikuti irama lari (visual saja).
+            (sim.jumpT < 0 && sim.rollT < 0 ? Math.sin(sim.phase * 10) * 0.028 : 0) +
             recoverHop -
             (sim.ammoPickupT > 0 && sim.jumpT < 0 && sim.rollT < 0
               ? Math.sin((1 - sim.ammoPickupT / 0.72) * Math.PI) * 0.2
@@ -4056,14 +3265,16 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           -sim.lean01 * 0.3 + (sim.clutchT > 0 ? Math.sin((1 - sim.clutchT / 0.9) * Math.PI) * 0.15 : 0),
         ]}
       >
-      <RakaPlayerRig
-        position={[0, 0, 0]}
-        rotationY={Math.PI - sim.lean01 * 0.38}
-        actionState={sim.jumpT >= 0 ? 'jump' : sim.rollT >= 0 ? 'roll' : sim.throwT >= 0 ? 'throw' : 'run'}
-        actionProgress={sim.jumpT >= 0 ? sim.jumpT : sim.rollT >= 0 ? sim.rollT : sim.throwT >= 0 ? sim.throwT : 0}
-        phase={sim.phase}
-        scale={1.12}
-      />
+      <group scale={[1, sim.jumpT < 0 && sim.rollT < 0 ? 1 + Math.sin(sim.phase * 10) * 0.018 : 1, 1]}>
+        <RakaPlayerRig
+          position={[0, 0, 0]}
+          rotationY={Math.PI - sim.lean01 * 0.38}
+          actionState={sim.jumpT >= 0 ? 'jump' : sim.rollT >= 0 ? 'roll' : sim.throwT >= 0 ? 'throw' : 'run'}
+          actionProgress={sim.jumpT >= 0 ? sim.jumpT : sim.rollT >= 0 ? sim.rollT : sim.throwT >= 0 ? sim.throwT : 0}
+          phase={sim.phase}
+          scale={1.12}
+        />
+      </group>
       </group>
       {/* Tindak lanjut lemparan: lengan tetap terulur sebentar ke arah
           lempar sesudah proyektil lepas (visual saja). */}
@@ -4097,11 +3308,15 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             </group>
           );
         })()}
-      {/* Melompat: rambut dan pakaian Raka berkibar sebentar */}
-      {sim.jumpT >= 0 &&
+      {/* Melompat / pindah jalur cepat: rambut dan pakaian Raka yang
+          sudah ada berkibar sebentar, amplitudo mengikuti lean. */}
+      {(sim.jumpT >= 0 || Math.abs(sim.lean01) > 0.3) &&
         (() => {
-          const jumpY = Math.sin(Math.min(1, sim.jumpT) * Math.PI) * (REF.bat.jumpHeight - 0.73);
-          const env = Math.sin(Math.min(1, sim.jumpT) * Math.PI);
+          const jumpY = sim.jumpT >= 0 ? Math.sin(Math.min(1, sim.jumpT) * Math.PI) * (REF.bat.jumpHeight - 0.73) : 0;
+          const env = Math.max(
+            sim.jumpT >= 0 ? Math.sin(Math.min(1, sim.jumpT) * Math.PI) : 0,
+            Math.min(1, Math.abs(sim.lean01)) * 0.85,
+          );
           return (
             <group position={[sim.laneX, jumpY, RAKA_Z]}>
               {[0, 1, 2].map((k) => (
@@ -4129,19 +3344,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             </group>
           );
         })()}
-      {/* Pindah jalur cepat: bayangan gerak samar di belakang Raka */}
-      {Math.abs(sim.lean01) > 0.25 && (
-        <group position={[sim.laneX - sim.lean01 * 0.55, 0, RAKA_Z + 0.22]} rotation={[0, 0, -sim.lean01 * 0.22]}>
-          <mesh position={[0, 0.85, 0]} scale={[0.34, 0.62, 0.24]}>
-            <sphereGeometry args={[1, 12, 10]} />
-            <meshBasicMaterial color="#a5f3fc" transparent opacity={Math.min(0.34, Math.abs(sim.lean01) * 0.3)} depthWrite={false} />
-          </mesh>
-          <mesh position={[0, 1.62, 0]}>
-            <sphereGeometry args={[0.24, 12, 10]} />
-            <meshBasicMaterial color="#a5f3fc" transparent opacity={Math.min(0.34, Math.abs(sim.lean01) * 0.3)} depthWrite={false} />
-          </mesh>
-        </group>
-      )}
+      
       {/* Bayangan Raka meregang di puncak lompatan */}
       {sim.jumpT >= 0 &&
         (() => {
@@ -4236,84 +3439,8 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             </group>
           );
         })()}
-      {/* Hembusan udara stalaktit: rambut/pakaian Raka berkibar sebentar */}
-      {sim.gustT > 0 &&
-        (() => {
-          const env = Math.sin((1 - sim.gustT / 0.65) * Math.PI);
-          return (
-            <group position={[sim.laneX, 0, RAKA_Z]}>
-              {[0, 1, 2].map((k) => (
-                <mesh
-                  key={`hair-gust-${k}`}
-                  position={[(k - 1) * 0.13, 1.62 + Math.sin(sim.phase * 20 + k * 2.1) * 0.05 * env, 0.3 + env * 0.14]}
-                  rotation={[0.9 + Math.sin(sim.phase * 22 + k) * 0.5 * env, 0, (k - 1) * 0.4]}
-                  scale={[0.11, 0.3, 0.03]}
-                >
-                  <boxGeometry args={[1, 1, 1]} />
-                  <meshStandardMaterial color="#1c1917" roughness={0.9} side={2} transparent opacity={env} />
-                </mesh>
-              ))}
-              {[-1, 1].map((side) => (
-                <mesh
-                  key={`cloth-gust-${side}`}
-                  position={[side * 0.36, 0.78 + Math.sin(sim.phase * 18 + side * 2) * 0.08 * env, 0.38 + env * 0.12]}
-                  rotation={[0.8 + Math.sin(sim.phase * 20 + side) * 0.55 * env, side * 0.4, side * 0.6]}
-                  scale={[0.22, 0.36, 0.025]}
-                >
-                  <boxGeometry args={[1, 1, 1]} />
-                  <meshStandardMaterial
-                    color={side < 0 ? '#c8643c' : '#14b8a6'}
-                    roughness={0.85}
-                    side={2}
-                    transparent
-                    opacity={env}
-                  />
-                </mesh>
-              ))}
-            </group>
-          );
-        })()}
-      {/* Tetes air ujung stalaktit memercik kecil di lantai saat lewat */}
-      {sim.stalactiteDrips.map((d, i) => {
-        const fall01 = Math.min(1, d.age / 0.42);
-        const splash01 = Math.max(0, Math.min(1, (d.age - 0.42) / 0.4));
-        return (
-          <group key={`stal-drip-${i}`} position={[d.x, 0, d.z]}>
-            {fall01 < 1 && (
-              <mesh position={[0, 1.48 - fall01 * fall01 * 1.42, 0]} scale={[0.045, 0.11, 0.045]}>
-                <sphereGeometry args={[1, 8, 8]} />
-                <meshBasicMaterial color="#7dd3fc" transparent opacity={0.9} depthWrite={false} />
-              </mesh>
-            )}
-            {splash01 > 0 && (
-              <group>
-                {[0, 1].map((ring) => {
-                  const r01 = Math.max(0, Math.min(1, splash01 - ring * 0.32));
-                  return r01 > 0 ? (
-                    <mesh key={`double-ripple-${ring}`} position={[0, 0.045 + ring * 0.008, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1.45, 1]}>
-                      <ringGeometry args={[0.05 + r01 * 0.3, 0.09 + r01 * 0.3, 20]} />
-                      <meshBasicMaterial color="#bae6fd" transparent opacity={0.85 * (1 - r01) * (1 - ring * 0.3)} side={2} depthWrite={false} />
-                    </mesh>
-                  ) : null;
-                })}
-                {[0, 1, 2, 3].map((k) => (
-                  <mesh
-                    key={k}
-                    position={[
-                      Math.cos(k * 1.7) * splash01 * 0.22,
-                      0.05 + Math.sin(splash01 * Math.PI) * 0.14,
-                      Math.sin(k * 1.7) * splash01 * 0.3,
-                    ]}
-                  >
-                    <sphereGeometry args={[0.03, 7, 6]} />
-                    <meshBasicMaterial color="#7dd3fc" transparent opacity={0.9 * (1 - splash01)} depthWrite={false} />
-                  </mesh>
-                ))}
-              </group>
-            )}
-          </group>
-        );
-      })}
+      
+      
       {/* Kerikil kecil bergeser sedikit saat Raka mendarat */}
       {sim.pebbleShifts.map((pb, i) => {
         const p01 = Math.min(1, pb.age / 0.8);
@@ -4372,86 +3499,9 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           ))}
         </group>
       ))}
-      {/* Sesudah berhasil menunduk melewati stalaktit: Raka menepuk
-          debu di bahunya sekali. */}
-      {sim.shoulderPatT > 0 &&
-        (() => {
-          const p01 = 1 - sim.shoulderPatT / 0.6;
-          const pat = Math.sin(Math.min(1, p01) * Math.PI);
-          return (
-            <group position={[sim.laneX, 0, RAKA_Z]}>
-              <mesh position={[0.42, 1.3 - pat * 0.1, 0.28]} rotation={[0.35, 0, 0.85 - pat * 0.3]}>
-                <cylinderGeometry args={[0.055, 0.065, 0.42, 8]} />
-                <meshStandardMaterial color="#b45309" roughness={0.85} />
-              </mesh>
-              <mesh position={[0.3, 1.36 - pat * 0.24, 0.3]}>
-                <sphereGeometry args={[0.085, 10, 8]} />
-                <meshStandardMaterial color="#f2c094" roughness={0.8} />
-              </mesh>
-              {pat > 0.72 &&
-                [0, 1, 2].map((k) => (
-                  <mesh
-                    key={k}
-                    position={[0.3 + (k - 1) * 0.13, 1.2 + (pat - 0.72) * 0.5, 0.34]}
-                    scale={0.04 + (pat - 0.72) * 0.12}
-                  >
-                    <sphereGeometry args={[1, 8, 7]} />
-                    <meshBasicMaterial color="#e7e5e4" transparent opacity={0.55 * (1 - pat)} depthWrite={false} />
-                  </mesh>
-                ))}
-            </group>
-          );
-        })()}
-      {/* Amunisi habis: tangan menepuk saku sekali. */}
-      {sim.pocketPatT > 0 &&
-        (() => {
-          const p01 = 1 - sim.pocketPatT / 0.8;
-          const pat = Math.sin(Math.min(1, p01) * Math.PI);
-          return (
-            <group position={[sim.laneX, 0, RAKA_Z]}>
-              <mesh position={[-0.36, 0.66, 0.26]} rotation={[0.15, 0, 0.12]}>
-                <boxGeometry args={[0.2, 0.16, 0.05]} />
-                <meshStandardMaterial color="#334155" roughness={0.9} />
-              </mesh>
-              <mesh position={[-0.44 + pat * 0.08, 0.92 - pat * 0.24, 0.3]} rotation={[0.3, 0, -0.5 + pat * 0.3]}>
-                <cylinderGeometry args={[0.055, 0.065, 0.4, 8]} />
-                <meshStandardMaterial color="#b45309" roughness={0.85} />
-              </mesh>
-              <mesh position={[-0.36, 0.8 - pat * 0.13, 0.32]}>
-                <sphereGeometry args={[0.085, 10, 8]} />
-                <meshStandardMaterial color="#f2c094" roughness={0.8} />
-              </mesh>
-            </group>
-          );
-        })()}
-      {/* Gelembung "..." amunisi habis: kecil, di atas Raka, teks
-          SafeFloatingText + pusat digeser ke tengah agar muat utuh
-          di bingkai aman HP/tablet. */}
-      {sim.ammoEmptyT > 0 &&
-        (() => {
-          const p01 = 1 - sim.ammoEmptyT / 1.5;
-          const env = p01 < 0.18 ? p01 / 0.18 : p01 > 0.8 ? Math.max(0, (1 - p01) / 0.2) : 1;
-          const bx = Math.max(-1.85, Math.min(1.85, sim.laneX * 0.8));
-          return (
-            <group>
-              <mesh position={[bx, 2.08, RAKA_Z]} scale={[0.34 * env + 0.05, 0.24 * env + 0.04, 0.12]}>
-                <sphereGeometry args={[1, 14, 10]} />
-                <meshBasicMaterial color="#f8fafc" transparent opacity={0.92 * env} depthWrite={false} />
-              </mesh>
-              <mesh position={[bx - 0.08, 1.86, RAKA_Z]} rotation={[Math.PI, 0, 0.25]}>
-                <coneGeometry args={[0.07, 0.18, 8]} />
-                <meshBasicMaterial color="#f8fafc" transparent opacity={0.92 * env} depthWrite={false} />
-              </mesh>
-              <SafeFloatingText
-                text="..."
-                color="#334155"
-                position={[bx, 2.08, RAKA_Z + 0.16]}
-                opacity={env}
-                baseHeight={0.26 * env + 0.06}
-              />
-            </group>
-          );
-        })()}
+      
+      
+      
       {/* Menunduk/guling: debu kecil di kaki + pakaian berkibar sebentar */}
       {sim.rollT >= 0 && (
         <group position={[sim.laneX, 0, RAKA_Z]}>
@@ -4489,32 +3539,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           ))}
         </group>
       )}
-      {/* Kilau singkat sesuai jenis amunisi yang baru diambil */}
-      {sim.ammoFx &&
-        (() => {
-          const p01 = Math.min(1, sim.ammoFx.age / 0.75);
-          const color = AMMO_GLOW[sim.ammoFx.weapon];
-          return (
-            <group position={[sim.ammoFx.x, 0.85, RAKA_Z]}>
-              <mesh rotation={[Math.PI / 2.3, 0, sim.phase * 7]}>
-                <torusGeometry args={[0.22 + p01 * 0.5, 0.028, 8, 32]} />
-                <meshBasicMaterial color={color} transparent opacity={0.9 * (1 - p01)} depthWrite={false} />
-              </mesh>
-              {[0, 1, 2, 3, 4, 5].map((k) => {
-                const a = (k / 6) * Math.PI * 2 + sim.phase * 3;
-                return (
-                  <mesh
-                    key={k}
-                    position={[Math.cos(a) * (0.18 + p01 * 0.42), Math.sin(a) * (0.18 + p01 * 0.42), 0]}
-                  >
-                    <octahedronGeometry args={[0.05 * (1 - p01 * 0.5), 0]} />
-                    <meshBasicMaterial color={color} transparent opacity={0.95 * (1 - p01)} depthWrite={false} />
-                  </mesh>
-                );
-              })}
-            </group>
-          );
-        })()}
+      
       {/* Kunang-kunang hadiah diambil: kilau kecil menyebar sebentar */}
       {sim.rewardFx &&
         (() => {
@@ -4638,19 +3663,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             </mesh>
           );
         })}
-      {/* Kilau singkat saat senjata baru terlihat di tangan */}
-      {sim.ammoFlashT > 0 && (sim.pendingThrow || sim.ammoQueue[0]) && (
-        <group position={[sim.laneX - 0.4, 0.85, RAKA_Z - throwStep]}>
-          <mesh>
-            <sphereGeometry args={[0.3 + (0.5 - sim.ammoFlashT) * 0.55, 14, 10]} />
-            <meshBasicMaterial color="#fef08a" transparent opacity={(sim.ammoFlashT / 0.5) * 0.4} depthWrite={false} />
-          </mesh>
-          <mesh rotation={[Math.PI / 2.4, 0, sim.phase * 6]}>
-            <torusGeometry args={[0.34 + (0.5 - sim.ammoFlashT) * 0.4, 0.025, 8, 32]} />
-            <meshBasicMaterial color="#fde047" transparent opacity={(sim.ammoFlashT / 0.5) * 0.9} depthWrite={false} />
-          </mesh>
-        </group>
-      )}
+      
       {/* Gaya ganti amunisi: amunisi lama dilempar ke atas sebentar
           lalu menghilang saat yang baru ditangkap berputar di tangan. */}
       {sim.ammoSwapT > 0 && sim.ammoSwapFrom &&
@@ -4691,23 +3704,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           scale={0.8 * (1 + sim.ammoFlashT * 0.35)}
         />
       ) : null}
-      {/* Teks kecil "PAS!" melayang di atas Raka sesudah menunduk
-          tepat waktu; SafeFloatingText menyusut otomatis agar muat
-          utuh di bingkai aman HP/tablet, pusat digeser ke tengah. */}
-      {sim.pasT > 0 &&
-        (() => {
-          const p01 = 1 - sim.pasT / 0.95;
-          const env = p01 < 0.15 ? p01 / 0.15 : p01 > 0.7 ? Math.max(0, (1 - p01) / 0.3) : 1;
-          return (
-            <SafeFloatingText
-              text="PAS!"
-              color="#fde047"
-              position={[Math.max(-1.7, Math.min(1.7, sim.laneX * 0.78)), 2.05 + p01 * 0.35, RAKA_Z]}
-              opacity={env}
-              baseHeight={0.42}
-            />
-          );
-        })()}
+      
       {/* Ikon sayap kecil di samping penghitung gelombang (area HUD
           atas): mengepak sekali tiap gelombang baru dimulai. */}
       {free && sim.waveFlapT > 0 &&
@@ -4809,22 +3806,7 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             </group>
           );
         })}
-      {/* Raka mengangkat amunisi yang diambil dengan kilau singkat;
-          tumpukan amunisi di tepi jalur berkurang satu demi satu. */}
-      {sim.ammoPickupT > 0 && sim.ammoFx &&
-        (() => {
-          const p01 = 1 - sim.ammoPickupT / 0.72;
-          const lift = Math.sin(Math.min(1, p01) * Math.PI);
-          return (
-            <group position={[sim.laneX - 0.3, 0.35 + lift * 0.75, RAKA_Z - 0.35]}>
-              <ThrowableWeapon weaponType={sim.ammoFx.weapon} position={[0, 0, 0]} rotation={[0.3, sim.phase * 4, -0.4]} phase={sim.phase} scale={0.62} />
-              <mesh>
-                <sphereGeometry args={[0.2 + lift * 0.22, 12, 10]} />
-                <meshBasicMaterial color={AMMO_GLOW[sim.ammoFx.weapon]} transparent opacity={0.45 * lift} depthWrite={false} />
-              </mesh>
-            </group>
-          );
-        })()}
+      
       {sim.ammoPileFx &&
         (() => {
           const pile = sim.ammoPileFx;
@@ -4851,37 +3833,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
         phase={sim.phase}
         bob={0}
       />
-      {/* Kunang-kunang hadiah melayang meninggalkan jejak cahaya kecil
-          berbentuk hati yang cepat memudar (kilau sayap saat diambil
-          tetap seperti sebelumnya). */}
-      {sim.reward &&
-        sim.reward.z > -13 &&
-        (() => {
-          const reward = sim.reward;
-          return [1, 2, 3, 4, 5].map((k) => {
-            const hx =
-              (LANE_X[reward.lane + 1] ?? 0) * (reward.z - k * 0.4 < -4 ? 1 : 0.85) +
-              Math.sin(sim.phase * 3.4 - k) * 0.1;
-            const hy = 0.8 + Math.sin(sim.phase * 3.4 - k * 0.8) * 0.09;
-            const hz = reward.z - k * 0.42;
-            const hs = Math.max(0.35, 1 - k * 0.14);
-            const fade = Math.max(0.06, 0.72 - k * 0.13);
-            return (
-              <group key={`firefly-heart-trail-${k}`} position={[hx, hy, hz]} scale={hs} rotation={[0, 0, Math.sin(sim.phase * 4 - k) * 0.16]}>
-                {[-1, 1].map((side) => (
-                  <mesh key={side} position={[side * 0.055, 0.045, 0]}>
-                    <sphereGeometry args={[0.065, 9, 8]} />
-                    <meshBasicMaterial color="#fda4af" transparent opacity={fade} depthWrite={false} />
-                  </mesh>
-                ))}
-                <mesh position={[0, -0.045, 0]} rotation={[Math.PI, 0, 0]} scale={[1, 1, 0.5]}>
-                  <coneGeometry args={[0.105, 0.19, 10]} />
-                  <meshBasicMaterial color="#fda4af" transparent opacity={fade} depthWrite={false} />
-                </mesh>
-              </group>
-            );
-          });
-        })()}
       {sim.reward &&
         (() => {
           const reward = sim.reward;
@@ -4895,7 +3846,8 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
           // pengambilan tidak berubah, posisi kembali ke jalur sesudahnya).
           const orbit01 = Math.max(0, Math.min(1, (reward.z + 3.6) / 3.25));
           const orbiting = reward.z > -3.6 && reward.z < -0.35;
-          const ang = orbit01 * Math.PI * 2 - Math.PI / 2;
+          const orbitEased = 1 - Math.pow(1 - orbit01, 1.35); // melambat halus menjelang diambil
+          const ang = orbitEased * Math.PI * 2 - Math.PI / 2;
           const blend = orbiting ? Math.sin(orbit01 * Math.PI) : 0;
           const orbitPos: [number, number, number] = [
             lanePos[0] + (sim.laneX + Math.cos(ang) * 0.85 - lanePos[0]) * blend,
@@ -4923,63 +3875,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             />
           );
         })()}
-      {/* Transisi gelombang: hembusan angin meniup debu melintasi
-          lantai gua dari belakang ke depan. */}
-      {sim.waveGustT > 0 &&
-        (() => {
-          const p01 = 1 - sim.waveGustT / 1.5;
-          return (
-            <group>
-              {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((k) => {
-                const local = Math.min(1, Math.max(0, p01 * 1.35 - (k % 4) * 0.09));
-                const z = -23 + local * 27;
-                const x = (-3.3 + (k % 6) * 1.32 + Math.sin(k * 2.7) * 0.25) * (z < -4 ? 1 : 0.72);
-                return (
-                  <mesh
-                    key={`gust-${k}`}
-                    position={[x, 0.14 + ((k * 37) % 5) * 0.07, z]}
-                    scale={[0.16, 0.07, 0.85]}
-                  >
-                    <sphereGeometry args={[1, 9, 7]} />
-                    <meshBasicMaterial
-                      color="#e7e5e4"
-                      transparent
-                      opacity={0.34 * Math.sin(local * Math.PI)}
-                      depthWrite={false}
-                    />
-                  </mesh>
-                );
-              })}
-            </group>
-          );
-        })()}
-      {/* Kunang-kunang gua latar: sesekali berkumpul di sekitar berkas
-          cahaya lalu menyebar lagi. */}
-      {(() => {
-        const shaftX = Math.sin(sim.phase * 0.07) * 1.55;
-        const shaftZ = -12.5 + Math.cos(sim.phase * 0.052) * 1.8;
-        const cyc = (sim.t % 11) / 11;
-        const gather = cyc < 0.48 ? Math.sin((cyc / 0.48) * Math.PI) : 0;
-        return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((k) => {
-          const bx = Math.sin(k * 2.39) * 3.4;
-          const by = 1.1 + ((k * 37) % 5) * 0.62 + Math.sin(sim.phase * 1.7 + k * 2.2) * 0.22;
-          const bz = -5 - ((k * 53) % 14);
-          const ga = sim.phase * 0.9 + k * ((Math.PI * 2) / 12);
-          const gx = shaftX + Math.cos(ga) * (0.55 + (k % 3) * 0.24);
-          const gy = 2.75 + Math.sin(ga * 2 + k) * 0.55;
-          const gz = shaftZ + Math.sin(ga) * 0.7;
-          const blink = 0.45 + 0.55 * Math.max(0, Math.sin(sim.phase * 3.1 + k * 2.7));
-          return (
-            <mesh
-              key={`cave-firefly-${k}`}
-              position={[bx + (gx - bx) * gather, by + (gy - by) * gather, bz + (gz - bz) * gather]}
-            >
-              <sphereGeometry args={[0.045 + gather * 0.02, 8, 7]} />
-              <meshBasicMaterial color="#fde047" transparent opacity={(0.35 + gather * 0.6) * blink} depthWrite={false} />
-            </mesh>
-          );
-        });
-      })()}
       {/* Perpisahan sesudah boss kalah (mode cerita): anak buah terbang
           melingkar sekali mengelilingi asap boss yang memudar sebelum
           menghilang, sebelum layar hasil. */}
@@ -5006,7 +3901,6 @@ export const RunnerGame: React.FC<GameSceneProps> = ({ mode, paused, input, reco
             </group>
           );
         })}
-      <AmbientParticles color="#ddd6fe" count={30} center={[0, 2.2, -8]} spread={[7, 3.6, 20]} size={0.035} opacity={0.5} />
       <JuiceLayer />
       {sim.status === 'won' && mode === 'cerita' && (
         <group position={[3.4, 0, 0.6]} scale={0.8}>

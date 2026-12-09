@@ -1,6 +1,14 @@
 export type SlotId = "1" | "2" | "3" | "autosave";
+export type CropId =
+  | "kangkung" | "bayam" | "sawi" | "cabai" | "tomat" | "terong"
+  | "wortel" | "jagung" | "kacang-panjang" | "timun" | "labu";
 export type ItemId =
   | "bibit-kangkung" | "kangkung" | "bunga" | "pupuk" | "obat"
+  | "bibit-bayam" | "bayam" | "bibit-sawi" | "sawi"
+  | "bibit-cabai" | "cabai" | "bibit-tomat" | "tomat"
+  | "bibit-terong" | "terong" | "bibit-wortel" | "wortel"
+  | "bibit-jagung" | "jagung" | "bibit-kacang-panjang" | "kacang-panjang"
+  | "bibit-timun" | "timun" | "bibit-labu" | "labu"
   | "bibit-bunga" | "pakan-ikan" | "mie-instan" | "kopi" | "gula"
   | "nasi-rames" | "es-teh" | "gorengan" | "bakso" | "roti" | "susu"
   | "permen" | "baterai" | "vitamin" | "perban" | "pulsa" | "paket-data"
@@ -82,6 +90,7 @@ export interface QuestSummary {
   locked?: boolean;
   lockReason?: string;
   tracked?: boolean;
+  kindLabel?: string;
   giverMap?: string;
   distanceM?: number;
   description?: string;
@@ -108,7 +117,8 @@ export interface GameState {
   salesTotal?: number;
   tool: "cangkul" | "bibit" | "gembor" | "tangan";
   player: { x: number; z: number; angle: number };
-  plots: { status: "kosong" | "tercangkul" | "tertanam"; stage: number; watered: boolean }[];
+  plots: { status: "kosong" | "tercangkul" | "tertanam"; stage: number; watered: boolean; crop?: CropId; growth?: number; need?: number }[];
+  selectedSeed?: CropId;
   inventory: InventoryItem[];
   friendship: Friendship;
   talkedToday: Record<string, boolean>;
@@ -161,5 +171,6 @@ export interface GameHandle {
   acceptQuestFromPanel: (npc: string) => void;
   setMinigameRecord: (region: string, score: number) => void;
   setTrackedQuest: (npc: string) => void;
+  selectSeed: (crop: CropId) => void;
   destroy: () => void;
 }

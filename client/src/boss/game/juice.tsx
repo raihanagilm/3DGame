@@ -34,7 +34,7 @@ export function emitJuice(detail: JuiceDetail) {
   const now = performance.now();
   if (now - juiceWindowStart > 100) { juiceWindowStart = now; juiceWindowCount = 0; }
   juiceWindowCount += 1;
-  if (juiceWindowCount > 30) return;
+  if (juiceWindowCount > 12) return;
   window.dispatchEvent(new CustomEvent<JuiceDetail>(JUICE_EVENT, { detail }));
 }
 
@@ -167,8 +167,8 @@ const ParticleBurst: React.FC<{ effect: JuiceEffect }> = ({ effect }) => {
   const p = Math.min(1, effect.t / 0.62);
   const dirs = useMemo(
     () =>
-      Array.from({ length: 11 }, (_, i) => {
-        const a = (i / 11) * Math.PI * 2 + effect.id * 0.37;
+      Array.from({ length: 6 }, (_, i) => {
+        const a = (i / 6) * Math.PI * 2 + effect.id * 0.37;
         const up = 0.35 + ((i * 37) % 10) / 14;
         return [Math.cos(a), up, Math.sin(a)] as const;
       }),
@@ -211,7 +211,7 @@ export const JuiceLayer: React.FC = () => {
     const onJuice = (event: Event) => {
       const detail = (event as CustomEvent<JuiceDetail>).detail;
       if (!detail) return;
-      effectsRef.current = [...effectsRef.current.slice(-11), { ...detail, id: nextId.current++, t: 0 }];
+      effectsRef.current = [...effectsRef.current.slice(-5), { ...detail, id: nextId.current++, t: 0 }];
     };
     window.addEventListener(JUICE_EVENT, onJuice);
     return () => window.removeEventListener(JUICE_EVENT, onJuice);

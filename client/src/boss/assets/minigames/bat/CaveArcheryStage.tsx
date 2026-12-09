@@ -36,23 +36,6 @@ export const CaveArcheryStage: React.FC<CaveArcheryStageProps> = ({
       <cylinderGeometry args={[0.65, 0.8, 0.12, 10]} />
       <meshStandardMaterial color="#57534e" roughness={1} />
     </mesh>
-    {/* Stalaktit langit-langit HANYA di tepi panggung: tidak pernah
-        menutupi wajah boss / cincin simpul titik lemah */}
-    {[-3.1, -2.55, 2.55, 3.1].map((x, i) => (
-      <mesh key={i} position={[x, 3.05 - (i % 2) * 0.15, -0.6 - (i % 3) * 0.7]} rotation={[Math.PI, 0, 0]} castShadow>
-        <coneGeometry args={[0.16, 0.8 + (i % 2) * 0.3, 7]} />
-        <meshStandardMaterial color="#57534e" roughness={1} />
-      </mesh>
-    ))}
-    {/* Kristal gua penerang */}
-    {[-2.4, 2.4].map((x, i) => (
-      <group key={i} position={[x, 0.25, -1.6]}>
-        <mesh rotation={[0, 0, x > 0 ? -0.4 : 0.4]}>
-          <coneGeometry args={[0.13, 0.55, 6]} />
-          <meshStandardMaterial color="#c084fc" emissive="#7e22ce" emissiveIntensity={0.8 + Math.sin(phase * 2 + i) * 0.15} roughness={0.3} />
-        </mesh>
-      </group>
-    ))}
     {/* Cincin tenggeran Bat di tengah arena */}
     <mesh position={[0, 0.02, -0.6]} rotation={[-Math.PI / 2, 0, 0]}>
       <ringGeometry args={[0.9, 1.05, 28]} />

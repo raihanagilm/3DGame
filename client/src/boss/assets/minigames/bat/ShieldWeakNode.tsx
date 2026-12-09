@@ -39,21 +39,12 @@ export const ShieldWeakNode: React.FC<ShieldWeakNodeProps> = ({
       </group>
     );
   }
-  const pulse = 0.75 + 0.25 * Math.sin(phase * 4);
   const color = isFakeDecoy ? '#581c87' : '#22d3ee';
   return (
     <group position={pos}>
-      <mesh>
+      <mesh scale={1 + Math.sin(phase * 3) * 0.08}>
         <octahedronGeometry args={[0.15, 0]} />
         <meshBasicMaterial color={isFakeDecoy ? color : "#22d3ee"} depthTest={false} />
-      </mesh>
-      <mesh scale={1.3}>
-        <octahedronGeometry args={[0.15, 0]} />
-        <meshBasicMaterial color={color} transparent opacity={0.16 * pulse} depthWrite={false} depthTest={false} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.15, 0.18, 16]} />
-        <meshBasicMaterial color={color} transparent opacity={0.65 * pulse} side={2} depthWrite={false} depthTest={false} />
       </mesh>
     </group>
   );

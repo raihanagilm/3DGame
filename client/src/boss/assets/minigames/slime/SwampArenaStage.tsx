@@ -51,17 +51,6 @@ export const SwampArenaStage: React.FC<SwampArenaStageProps> = ({
         <cylinderGeometry args={[2.1, 2.1, 0.02, 28]} />
         <meshPhysicalMaterial color="#22c55e" transparent opacity={slimeOpacity} roughness={0.1} clearcoat={1} />
       </mesh>
-      {/* Gelembung permukaan kolam */}
-      {[0.8, 1.6, 2.4, 3.4, 4.5, 5.6].map((a, i) => {
-        const rad = 0.7 + (i % 3) * 0.55;
-        const bob = 0.5 + 0.5 * Math.sin(phase * 2 + i * 1.7);
-        return (
-          <mesh key={i} position={[Math.cos(a) * rad, 0.06 + bob * 0.03, Math.sin(a) * rad]}>
-            <sphereGeometry args={[0.05 + bob * 0.05, 10, 8]} />
-            <meshPhysicalMaterial color="#4ade80" transparent opacity={0.55} roughness={0.1} clearcoat={1} />
-          </mesh>
-        );
-      })}
       {/* Papan kayu tempat Raka berdiri di tepi selatan */}
       {!hidePlank && (
       <group position={[0, 0.06, 2.95]}>
@@ -73,19 +62,6 @@ export const SwampArenaStage: React.FC<SwampArenaStageProps> = ({
         ))}
       </group>
       )}
-      {/* Akar bakau di tepi utara */}
-      {[-2.2, 2.3].map((x, i) => (
-        <group key={i} position={[x, 0, -2.4]}>
-          <mesh position={[0, 0.5, 0]} castShadow>
-            <cylinderGeometry args={[0.09, 0.16, 1.0, 8]} />
-            <meshStandardMaterial color="#44403c" roughness={1} />
-          </mesh>
-          <mesh position={[0, 1.05, 0]} castShadow>
-            <sphereGeometry args={[0.42, 10, 8]} />
-            <meshStandardMaterial color="#365314" roughness={1} />
-          </mesh>
-        </group>
-      ))}
     </group>
   );
 };

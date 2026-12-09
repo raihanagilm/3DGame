@@ -21,15 +21,53 @@ export function initGame(opts) {
 
   /* ================= Keadaan permainan ================= */
   var TOOLS = ['cangkul', 'bibit', 'gembor', 'tangan'];
-  var TOOL_NAMES = { cangkul: 'Cangkul', bibit: 'Bibit Kangkung', gembor: 'Gembor', tangan: 'Tangan (Panen)' };
+  var TOOL_NAMES = { cangkul: 'Cangkul', bibit: 'Bibit', gembor: 'Gembor', tangan: 'Tangan (Panen)' };
   var COST = { cangkul: 4, bibit: 2, gembor: 3, tangan: 2 };
   var HARVEST_PRICE = 1500; /* harga dasar kotak penjualan gudang */
+  /* Tabel tanaman: lama tumbuh (hari disiram), harga jual dasar,
+     musim cocok. Di luar musim cocok tumbuh 1 hari lebih lama. */
+  var CROPS = {
+    'kangkung': { name: 'Kangkung', days: 2, sell: 1500, seasons: ['Awal Hujan', 'Puncak Hujan'], leaf: 0x3fae52, fruit: 0x63d06e },
+    'bayam': { name: 'Bayam', days: 2, sell: 1200, seasons: ['Awal Hujan', 'Puncak Hujan'], leaf: 0x2e7d32, fruit: 0x66bb6a },
+    'sawi': { name: 'Sawi', days: 3, sell: 1400, seasons: ['Awal Hujan', 'Puncak Hujan'], leaf: 0x7cb342, fruit: 0xc0ca33 },
+    'timun': { name: 'Timun', days: 3, sell: 1800, seasons: ['Awal Kemarau'], leaf: 0x43a047, fruit: 0x2e7d32 },
+    'kacang-panjang': { name: 'Kacang Panjang', days: 4, sell: 2000, seasons: ['Awal Kemarau'], leaf: 0x388e3c, fruit: 0x81c784 },
+    'tomat': { name: 'Tomat', days: 4, sell: 2800, seasons: ['Awal Kemarau'], leaf: 0x2f8a44, fruit: 0xe53935 },
+    'terong': { name: 'Terong', days: 4, sell: 2500, seasons: ['Awal Kemarau'], leaf: 0x558b2f, fruit: 0x6a1b9a },
+    'wortel': { name: 'Wortel', days: 5, sell: 2400, seasons: ['Puncak Kemarau'], leaf: 0x66bb6a, fruit: 0xfb8c00 },
+    'cabai': { name: 'Cabai', days: 5, sell: 3500, seasons: ['Awal Kemarau'], leaf: 0x33691e, fruit: 0xd32f2f },
+    'jagung': { name: 'Jagung', days: 6, sell: 4000, seasons: ['Puncak Kemarau'], leaf: 0x7cb342, fruit: 0xfdd835 },
+    'labu': { name: 'Labu', days: 7, sell: 4500, seasons: ['Puncak Kemarau'], leaf: 0x689f38, fruit: 0xef6c00 }
+  };
+  var CROP_IDS = Object.keys(CROPS);
+  var selectedSeed = 'kangkung';
+  function cropDef(id) { return CROPS[id] || CROPS.kangkung; }
+  function seedItemId(cropId) { return 'bibit-' + cropId; }
+  function cropNeedDays(cropId) {
+    var def = cropDef(cropId);
+    return def.days + (def.seasons.indexOf(seasonName()) >= 0 ? 0 : 1);
+  }
+  function availableSeeds() {
+    return CROP_IDS.filter(function (id) { return itemQty(seedItemId(id)) > 0; });
+  }
+  function currentSeed() {
+    if (itemQty(seedItemId(selectedSeed)) > 0) return selectedSeed;
+    var avail = availableSeeds();
+    return avail.length ? avail[0] : selectedSeed;
+  }
+  function cycleSeed() {
+    var avail = availableSeeds();
+    if (avail.length < 2) return currentSeed();
+    var i = avail.indexOf(currentSeed());
+    selectedSeed = avail[(i + 1) % avail.length];
+    return selectedSeed;
+  }
   var state = {
     day: 1, minutes: 6 * 60, stamina: 100, money: 25000, harvested: 0, salesTotal: 0,
     tool: 'cangkul', sleeping: false, dialogOpen: false, dialogStep: 0,
     talkedToday: { kakek: false, nadia: false, nenek: false, kevin: false, bima: false, sari: false, rina: false, fajar: false, maya: false, ardi: false, dewi: false, herman: false, jaya: false, yuni: false, slamet: false, riko: false, budi: false, ratna: false, dimas: false, putri: false, hendra: false, clara: false },
     friendship: { kakek: 0, nadia: 0, nenek: 0, kevin: 0, bima: 0, sari: 0, rina: 0, fajar: 0, maya: 0, ardi: 0, dewi: 0, herman: 0, jaya: 0, yuni: 0, slamet: 0, riko: 0, budi: 0, ratna: 0, dimas: 0, putri: 0, hendra: 0, clara: 0 },
-    inventory: [{ id: 'bibit-kangkung', qty: 10 }],
+    inventory: [{ id: 'bibit-kangkung', qty: 10 }, { id: 'bibit-bayam', qty: 5 }],
     quests: {}, dialogSeen: {}, hairColor: 0,
     firstHarvestDone: false, compostAvailable: true,
     flowerPicked: [false, false], fertilizerMode: false, animals: [], regions: {}, weapon: null,
@@ -42,6 +80,16 @@ export function initGame(opts) {
   };
   var ITEM_NAMES = {
     'bibit-kangkung': 'Bibit Kangkung', 'kangkung': 'Kangkung',
+    'bibit-bayam': 'Bibit Bayam', 'bayam': 'Bayam',
+    'bibit-sawi': 'Bibit Sawi', 'sawi': 'Sawi',
+    'bibit-cabai': 'Bibit Cabai', 'cabai': 'Cabai',
+    'bibit-tomat': 'Bibit Tomat', 'tomat': 'Tomat',
+    'bibit-terong': 'Bibit Terong', 'terong': 'Terong',
+    'bibit-wortel': 'Bibit Wortel', 'wortel': 'Wortel',
+    'bibit-jagung': 'Bibit Jagung', 'jagung': 'Jagung',
+    'bibit-kacang-panjang': 'Bibit Kacang Panjang', 'kacang-panjang': 'Kacang Panjang',
+    'bibit-timun': 'Bibit Timun', 'timun': 'Timun',
+    'bibit-labu': 'Bibit Labu', 'labu': 'Labu',
     'bunga': 'Bunga', 'pupuk': 'Pupuk Kompos', 'obat': 'Obat',
     'bibit-bunga': 'Bibit Bunga', 'pakan-ikan': 'Pakan Ikan',
     'mie-instan': 'Mie Instan', 'kopi': 'Kopi Sachet', 'gula': 'Gula',
@@ -207,7 +255,7 @@ export function initGame(opts) {
   }
   /* Harga akhir sesudah bonus skill: jual hasil tanaman/ternak/ikan naik,
      beli di toko turun oleh Komunikasi. */
-  var CROP_ITEMS = { kangkung: true, bunga: true };
+  var CROP_ITEMS = { kangkung: true, bayam: true, sawi: true, cabai: true, tomat: true, terong: true, wortel: true, jagung: true, 'kacang-panjang': true, timun: true, labu: true, bunga: true };
   var ANIMAL_ITEMS = {
     'telur-ayam': true, 'telur-bebek': true, 'susu-kambing': true,
     'susu-sapi': true, 'telur-emas': true, 'susu-premium': true
@@ -854,6 +902,7 @@ export function initGame(opts) {
     a.data.hearts = Math.min(10, a.data.hearts + 1 +
       (Math.random() * 100 < (skillLevel('berternak') - 1) * 10 ? 1 : 0));
     gainSkillXp('berternak', 8);
+    questAction('animal-feed');
     player.actionAnim = 1;
     burst(a.data.x, 0.85, a.data.z, 0xfda4af, 12, 1.1, 1.5);
     sfx('panen');
@@ -880,6 +929,7 @@ export function initGame(opts) {
         addItem(specialItem, 1);
       }
       gainSkillXp('berternak', 15);
+      questAction('animal-collect');
       a.data.productReady = false;
       a.data.nextProductDay = state.day + info.interval;
       player.actionAnim = 1;
@@ -1029,39 +1079,67 @@ export function initGame(opts) {
   var plots = [];
   function tilePos(col, row) { return { x: GRID_X0 + col * TILE, z: GRID_Z0 + row * TILE }; }
 
-  function buildPlant(stage) {
+  function plotStageOf(plot) {
+    if (plot.status !== 'tertanam') return -1;
+    var need = plot.need || cropDef(plot.crop).days;
+    if ((plot.growth || 0) >= need) return 2;
+    return (plot.growth || 0) >= Math.ceil(need / 2) ? 1 : 0;
+  }
+  function syncPlotStage(plot) { plot.stage = plotStageOf(plot); }
+  function buildPlant(stage, cropId) {
+    var cdef = cropDef(cropId || 'kangkung');
     var g = new THREE.Group();
     var spots = [[-0.26, -0.24], [0.24, -0.28], [0, 0.02], [-0.28, 0.26], [0.27, 0.24]];
     if (stage === 0) { /* tunas */
       spots.forEach(function (s) {
-        cyl(0.016, 0.02, 0.17, 0x3c9142, s[0], 0.1, s[1], g, 6);
+        cyl(0.016, 0.02, 0.17, cdef.leaf, s[0], 0.1, s[1], g, 6);
         [-1, 1].forEach(function (d) {
-          var leaf = ball(0.065, 0x54c45e, s[0] + d * 0.06, 0.2, s[1], g, 0.65);
+          var leaf = ball(0.065, cdef.fruit, s[0] + d * 0.06, 0.2, s[1], g, 0.65);
           leaf.scale.set(1.5, 0.4, 0.8); leaf.rotation.z = d * 0.55;
         });
       });
     } else if (stage === 1) { /* sedang */
       spots.forEach(function (s, i) {
-        cyl(0.022, 0.028, 0.36, 0x2f8a44, s[0], 0.2, s[1], g, 6);
+        cyl(0.022, 0.028, 0.36, cdef.leaf, s[0], 0.2, s[1], g, 6);
         for (var l = 0; l < 4; l++) {
           var a = l * Math.PI / 2 + i * 0.5;
-          var leaf = ball(0.1, l % 2 ? 0x3fae52 : 0x54c45e,
+          var leaf = ball(0.1, l % 2 ? cdef.leaf : cdef.fruit,
             s[0] + Math.cos(a) * 0.11, 0.34 + (l % 2) * 0.07, s[1] + Math.sin(a) * 0.11, g, 0.65);
           leaf.scale.set(1.6, 0.38, 0.85); leaf.rotation.y = -a; leaf.rotation.z = 0.35;
         }
       });
-    } else { /* siap panen: kangkung rimbun */
+    } else { /* siap panen: bentuk khas tiap jenis, geometri sederhana */
       spots.forEach(function (s, i) {
-        cyl(0.026, 0.034, 0.5, 0x2f8a44, s[0], 0.27, s[1], g, 6);
+        cyl(0.026, 0.034, cropId === 'jagung' ? 0.95 : 0.5, cdef.leaf, s[0], cropId === 'jagung' ? 0.5 : 0.27, s[1], g, 6);
         for (var l = 0; l < 6; l++) {
           var a = l * Math.PI / 3 + i * 0.45;
           var h = 0.38 + (l % 3) * 0.13;
-          var leaf = ball(0.13, l % 2 ? 0x35a04a : 0x63d06e,
+          var leaf = ball(0.13, l % 2 ? cdef.leaf : cdef.fruit,
             s[0] + Math.cos(a) * 0.15, h, s[1] + Math.sin(a) * 0.15, g, 0.6);
           leaf.scale.set(1.9, 0.36, 0.9); leaf.rotation.y = -a; leaf.rotation.z = 0.5;
         }
-        var tip = ball(0.07, 0xa7e88a, s[0], 0.62, s[1], g, 0.55);
+        var tip = ball(0.07, cdef.fruit, s[0], 0.62, s[1], g, 0.55);
         tip.scale.y = 1.5;
+        /* buah/umbi khas jenisnya */
+        if (cropId === 'tomat' || cropId === 'cabai') {
+          var fr = ball(cropId === 'tomat' ? 0.11 : 0.06, cdef.fruit, s[0] + 0.14, 0.42, s[1] + 0.1, g, 0.45);
+          if (cropId === 'cabai') { fr.scale.set(0.6, 1.8, 0.6); fr.rotation.z = 0.5; }
+        } else if (cropId === 'terong' || cropId === 'timun') {
+          var fr2 = ball(0.1, cdef.fruit, s[0] + 0.15, 0.34, s[1], g, 0.45);
+          fr2.scale.set(0.75, 1.9, 0.75); fr2.rotation.z = 0.35;
+        } else if (cropId === 'wortel') {
+          var fr3 = mesh(new THREE.ConeGeometry(0.09, 0.3, 8), mat(cdef.fruit, 0.6), s[0], 0.16, s[1], g);
+          fr3.rotation.x = Math.PI;
+        } else if (cropId === 'jagung') {
+          var fr4 = ball(0.11, cdef.fruit, s[0] + 0.12, 0.78, s[1], g, 0.55);
+          fr4.scale.set(0.8, 2.1, 0.8); fr4.rotation.z = -0.3;
+        } else if (cropId === 'kacang-panjang') {
+          var fr5 = cyl(0.025, 0.025, 0.55, cdef.fruit, s[0] + 0.16, 0.36, s[1], g, 6);
+          fr5.rotation.z = 0.12;
+        } else if (cropId === 'labu') {
+          var fr6 = ball(0.24, cdef.fruit, s[0], 0.2, s[1], g, 0.6);
+          fr6.scale.set(1.15, 0.8, 1.15);
+        }
       });
     }
     g.traverse(function (o) { if (o.isMesh) o.castShadow = true; });
@@ -1096,7 +1174,7 @@ export function initGame(opts) {
           col: col, row: row, x: p.x, z: p.z, group: g, soil: soil,
           furrows: furrows, weeds: weeds, plantGroup: null,
           status: 'kosong', /* kosong | tercangkul | tertanam */
-          stage: -1, watered: false
+          stage: -1, watered: false, crop: 'kangkung', growth: 0, need: 2
         });
       }
     }
@@ -1112,7 +1190,7 @@ export function initGame(opts) {
     }
     if (plot.plantGroup) { plot.group.remove(plot.plantGroup); plot.plantGroup = null; }
     if (plot.status === 'tertanam') {
-      plot.plantGroup = buildPlant(plot.stage);
+      plot.plantGroup = buildPlant(plot.stage, plot.crop);
       plot.plantGroup.position.y = 0.14;
       plot.group.add(plot.plantGroup);
     }
@@ -2799,6 +2877,7 @@ export function initGame(opts) {
       sfx(state.weapon === 'palu' ? 'cangkul' : 'panen');
       if (m.hp <= 0) {
         rs.minionsDefeated = Math.min(4, rs.minionsDefeated + 1);
+        questAction('minion:' + def.id);
         gainSkillXp('bertarung', 25);
         unlockEncyclopedia('monster-mini-' + def.id);
         rs.minionsDefeatedDay = state.day;
@@ -3075,7 +3154,7 @@ export function initGame(opts) {
     return st;
   }
   var MAIN_STAGES = [
-    mainStage(0, 'Panen Pertama', 'Panen 5 kangkung, lalu serahkan ke Kakek Tono.', 'turnin', { items: { kangkung: 5 } }, { money: 3000 }),
+    mainStage(0, 'Panen Pertama', 'Panen 5 Kangkung dari petakmu, lalu lapor ke Kakek Tono.', 'harvestCrop', { crop: 'kangkung', need: 5 }, { money: 3000 }),
     mainStage(0, 'Sapa Kampung', 'Bicara dengan 8 warga kunci: Nadia, Kevin, Nenek Aminah, Pak Budi, Bu Ratna, Pak Jaya, Bu Yuni, dan Dimas, lalu lapor ke Kakek.', 'talkMany',
       { targets: ['nadia', 'kevin', 'nenek', 'budi', 'ratna', 'jaya', 'yuni', 'dimas'] }, { money: 3000 }),
     mainStage(0, 'Bersihkan Kebun Liar', 'Cabut 10 rumput liar dan perbaiki pagar kebun (11 titik), lalu lapor ke Kakek.', 'points',
@@ -3090,11 +3169,11 @@ export function initGame(opts) {
     mainStage(0, 'Air untuk Pohon Tua', 'Siram pohon rambutan pada 5 hari berbeda, lalu lapor ke Kakek.', 'actionCount',
       { action: 'waterTree', need: 5, points: [{ x: 1.7, z: -1.4, label: 'Siram pohon rambutan' }] },
       { items: [{ id: 'pupuk', qty: 3 }] }),
-    mainStage(0, 'Bunga untuk Nadia', 'Kumpulkan 5 Bunga dan serahkan lewat Kakek untuk Nadia.', 'turnin', { items: { bunga: 5 } },
+    mainStage(0, 'Bunga untuk Nadia', 'Beri 5 Bunga kesukaan Nadia lewat Kakek.', 'gift', { items: { bunga: 5 } },
       { items: [{ id: 'bibit-bunga', qty: 5 }] }),
     mainStage(0, 'Rawa yang Keruh', 'Pulihkan Rawa Lendir (Slime), lalu lapor ke Kakek.', 'region', { region: 'rawa' }, { money: 5000 }),
     mainStage(0, 'Penilaian Awal', 'Capai total panen 10 kangkung dan lapor penilaian Pak Budi ke Kakek.', 'harvestTotal', { need: 10 }, { money: 10000, unlock: 'izin perluasan petak terbuka' }),
-    mainStage(1, 'Lomba Panen Kevin', 'Lomba panen lawan Kevin: panen 3 kangkung lagi, lalu lapor ke Kakek.', 'harvestDelta', { need: 3 }, { money: 5000 }),
+    mainStage(1, 'Lomba Panen Kevin', 'Lomba panen lawan Kevin: panen 3 Kangkung, lalu lapor ke Kakek.', 'harvestCrop', { crop: 'kangkung', need: 3 }, { money: 5000 }),
     mainStage(1, 'Saluran yang Tertutup', 'Pulihkan Tebing Batu Karang (Golem), lalu lapor ke Kakek.', 'region', { region: 'tebing' }, { money: 6000 }),
     mainStage(1, 'Ember demi Ember', 'Antar air ke 3 rumah saat sumur kering, lalu lapor ke Kakek.', 'points',
       { points: [
@@ -3102,9 +3181,9 @@ export function initGame(opts) {
         { x: -10.9, z: 23, label: 'Antar air ke rumah Bu Ratna' },
         { x: 14.6, z: 25.2, label: 'Antar air ke Rumah Sultan' }
       ] }, { money: 5000 }),
-    mainStage(1, 'Pupuk Mahal Kevin', 'Buktikan pupuk alami: panen 5 kangkung tanpa pupuk kimia, lalu lapor ke Kakek.', 'harvestDelta', { need: 5 },
+    mainStage(1, 'Pupuk Mahal Kevin', 'Buktikan pupuk alami: kumpulkan 2 Gel Slime dari Rawa Lendir untuk pupuk alami, lalu serahkan ke Kakek.', 'collect', { items: { 'gel-slime': 2 } },
       { items: [{ id: 'bibit-kangkung', qty: 10 }] }),
-    mainStage(1, 'Panen Bersama Nadia', 'Panen bersama Nadia: panen 3 kangkung lagi (Nadia membantu menyiram), lalu lapor ke Kakek.', 'harvestDelta', { need: 3 }, { money: 4000 }),
+    mainStage(1, 'Panen Bersama Nadia', 'Panen bersama Nadia: panen 3 Bayam (Nadia membantu menyiram), lalu lapor ke Kakek.', 'harvestCrop', { crop: 'bayam', need: 3 }, { money: 4000 }),
     mainStage(1, 'Kebun yang Menghasilkan', 'Capai total panen 30 kangkung dan total penjualan Rp50.000, lalu lapor ke Kakek.', 'harvestSales',
       { need: 30, salesNeed: 50000 }, { money: 10000 }),
     mainStage(1, 'Penilaian Tengah Tahun', 'Lapor ke Kakek: penilaian tengah tahun Pak Budi, pohon sudah bertunas.', 'return', {}, { money: 10000, unlock: 'kemajuan pohon rambutan' }),
@@ -3127,8 +3206,8 @@ export function initGame(opts) {
       { need: 40 }, { money: 15000, unlock: 'harga jual premium terbuka' }),
     mainStage(2, 'Penilaian Hujan', 'Lapor ke Kakek: penilaian hujan Pak Budi dengan 3 wilayah pulih.', 'regions', { need: 3 }, { money: 10000 }),
     mainStage(3, 'Kakek Sakit', 'Urus kebun sendirian selama 7 hari saat Kakek sakit, lalu lapor ke Kakek.', 'waitDays', { need: 7 }, { money: 8000 }),
-    mainStage(3, 'Obat untuk Kakek', 'Beli Obat di Apotek Maya dan serahkan untuk merawat Kakek sampai sembuh.', 'turnin',
-      { items: { obat: 1 } }, { money: 5000, items: [{ id: 'vitamin', qty: 2 }] }),
+    mainStage(3, 'Obat untuk Kakek', 'Belikan 1 Obat dari Apotek Kita (Maya) untuk Kakek, lalu serahkan ke Kakek.', 'buyFor',
+      { item: 'obat', shop: 'maya', qty: 1 }, { money: 5000, items: [{ id: 'vitamin', qty: 2 }] }),
     mainStage(3, 'Kawah Terakhir', 'Pulihkan Kawah Tanah Merah (Fire), lalu lapor ke Kakek.', 'region', { region: 'kawah' }, { money: 10000 }),
     mainStage(3, 'Persiapan Festival', 'Kumpulkan 10 Bunga, 10 Kangkung, dan 5 hasil ternak untuk festival, lalu serahkan ke Kakek.', 'festival',
       { items: { bunga: 10, kangkung: 10 }, animalNeed: 5 }, { money: 10000 }),
@@ -3159,10 +3238,10 @@ export function initGame(opts) {
           reward: { hearts: 1, stamina: 100 } }
       ] },
     { npc: 'ratna', name: 'Bu Ratna', title: 'Kelas Bunga',
-      intro: ['Halo Raka, Ibu mengajar kelas bunga untuk anak-anak kampung. Ibu butuh lima bunga segar untuk praktik merangkai.'],
+      intro: ['Halo Raka, Ibu mengajar kelas bunga untuk anak-anak kampung. Bunga segar adalah kesukaan Ibu; berikan lima bunga untuk praktik merangkai ya.'],
       post: ['Kelas bunga Ibu sekarang ramai. Setiap hari Ibu sisihkan pupuk bunga untukmu, ambil saja kalau mampir.'],
       stages: [
-        { objective: 'Petik dan antarkan 5 Bunga ke Bu Ratna.', type: 'turnin', items: { bunga: 5 },
+        { objective: 'Beri hadiah kesukaan Bu Ratna: 5 Bunga segar untuk kelas merangkai.', type: 'gift', items: { bunga: 5 },
           progress: ['Lima bunga ya, Raka. Warna apa saja, anak-anak pasti senang.'],
           done: ['Cantik-cantik bunganya! Ini pupuk bunga buatan Ibu, tanamanmu pasti suka.'],
           reward: { hearts: 1, item: { id: 'pupuk', qty: 2 } } }
@@ -3212,11 +3291,11 @@ export function initGame(opts) {
           reward: { hearts: 1, item: { id: 'bunga', qty: 1 } } }
       ] },
     { npc: 'clara', name: 'Bu Clara', title: 'Jamuan Bu Clara',
-      intro: ['Halo Raka, Ibu mau mengadakan jamuan kecil untuk warga. Tolong antarkan empat kangkung dan dua bunga untuk hidangan dan hiasan meja.'],
+      intro: ['Halo Raka, Ibu mau mengadakan jamuan kecil untuk warga. Tolong rawat ternakmu baik-baik supaya hasil ternak untuk jamuan segar: beri pakan atau pungut hasilnya tiga kali.'],
       post: ['Jamuan kemarin hangat sekali, Kevin sampai mau duduk semeja denganmu. Terima kasih, Raka.'],
       stages: [
-        { objective: 'Antarkan 4 Kangkung dan 2 Bunga ke Bu Clara di Rumah Sultan.', type: 'turnin', items: { kangkung: 4, bunga: 2 },
-          progress: ['Empat kangkung segar dan dua bunga cantik ya, Raka. Jamuannya akhir pekan ini.'],
+        { objective: 'Rawat ternak 3 kali (beri pakan atau pungut hasil) untuk jamuan Bu Clara, lalu lapor ke Bu Clara.', type: 'animalCare', need: 3,
+          progress: ['Tiga kali rawat ternak ya, Raka. Hasil yang segar membuat jamuan Ibu istimewa.'],
           done: ['Sempurna. Ini makanan mewah dari dapur Ibu untukmu, makan selagi hangat.'],
           reward: { hearts: 1, stamina: 100, money: 5000 } }
       ] },
@@ -3244,20 +3323,20 @@ export function initGame(opts) {
           reward: { hearts: 1, money: 4000 } }
       ] },
     { npc: 'yuni', name: 'Bu Yuni', title: 'Kangkung Pagi Warteg',
-      intro: ['Raka, warteg Bu Yuni butuh kangkung segar untuk menu pagi. Antarkan tiga ikat sebelum jam 10.00 ya, Nak.'],
+      intro: ['Raka, warteg Bu Yuni butuh sawi segar untuk menu pagi. Panen tiga sawi dari kebunmu sebelum jam 10.00 ya, Nak.'],
       post: ['Tumis kangkung warteg sekarang pakai kangkung kebunmu. Pelanggan bilang rasanya beda, lebih segar.'],
       stages: [
-        { objective: 'Antarkan 3 Kangkung ke Bu Yuni di Warteg Bahari sebelum jam 10.00.', type: 'turnin', items: { kangkung: 3 }, beforeHour: 10,
-          progress: ['Tiga ikat sebelum jam sepuluh ya, Raka. Menu pagi tidak bisa menunggu.'],
+        { objective: 'Panen 3 Sawi untuk Bu Yuni di Warteg Bahari sebelum jam 10.00, lalu lapor ke Bu Yuni.', type: 'harvestCrop', crop: 'sawi', need: 3, beforeHour: 10,
+          progress: ['Tiga sawi sebelum jam sepuluh ya, Raka. Menu pagi tidak bisa menunggu.'],
           done: ['Pas sekali, masih segar berembun. Ini upahnya, sekalian makan di sini kapan-kapan.'],
           reward: { hearts: 1, money: 6000 } }
       ] },
     { npc: 'slamet', name: 'Mas Slamet', title: 'Sayur untuk Bakso',
-      intro: ['Raka, bakso Mas Slamet butuh sayur segar. Antarkan empat ikat kangkung, nanti Mas traktir bakso.'],
+      intro: ['Raka, bakso Mas Slamet butuh tomat segar untuk sambalnya. Antarkan tiga tomat dari kebunmu, nanti Mas traktir bakso.'],
       post: ['Bakso plus kangkung kebunmu, kombinasi juara. Mampir lagi ya, Raka.'],
       stages: [
-        { objective: 'Antarkan 4 Kangkung ke Mas Slamet di Warung Bakso.', type: 'turnin', items: { kangkung: 4 },
-          progress: ['Empat ikat ya. Kuah baksonya sudah mendidih, tinggal sayurnya.'],
+        { objective: 'Antarkan 3 Tomat ke Mas Slamet di Warung Bakso.', type: 'turnin', items: { tomat: 3 },
+          progress: ['Tiga tomat ya. Kuah baksonya sudah mendidih, tinggal sambalnya.'],
           done: ['Mantap! Ini bakso traktiran Mas Slamet, makan sampai habis ya.'],
           reward: { hearts: 1, stamina: 60, money: 3000 } }
       ] },
@@ -3276,30 +3355,29 @@ export function initGame(opts) {
           reward: { hearts: 1, stamina: 40, money: 3000 } }
       ] },
     { npc: 'fajar', name: 'Fajar', title: 'Kurir Alfamart',
-      intro: ['Kak Raka, Fajar kewalahan. Tolong antarkan paket ini ke Rumah Sultan sebelum sore, nanti Fajar beri upah kurir.'],
+      intro: ['Kak Raka, paket Fajar direbut anak buah di Rawa Lendir. Tolong kalahkan dua anak buah di bagian luar rawa supaya jalur kurir aman lagi.'],
       post: ['Kurir Alfamart sekarang tepat waktu terus, berkat bantuan Kak Raka kemarin.'],
       stages: [
-        { objective: 'Antarkan paket Fajar ke halaman Rumah Sultan, lalu kembali ke Fajar di Alfamart.', type: 'points',
-          points: [{ x: 14.6, z: 25.2, label: 'Taruh paket di Rumah Sultan' }],
-          progress: ['Paketnya untuk Rumah Sultan, Kak. Taruh di halamannya saja, hati-hati jangan sampai jatuh.'],
-          done: ['Sudah sampai? Cepat sekali. Ini upah kurirnya, Kak.'],
+        { objective: 'Kalahkan 2 anak buah di bagian luar Rawa Lendir, lalu lapor ke Fajar di Alfamart.', type: 'defeatMinions', region: 'rawa', need: 2,
+          progress: ['Dua anak buah di luar Rawa Lendir ya, Kak. Jalur kurir harus aman lagi.'],
+          done: ['Jalur kurir aman lagi! Ini upah untuk Kak Raka.'],
           reward: { hearts: 1, money: 5000 } }
       ] },
     { npc: 'maya', name: 'Maya', title: 'Obat untuk Nenek',
       intro: ['Raka, stok obat Nenek Aminah habis. Beli satu obat di sini, lalu antarkan ke Nenek di teras rumah Kakek ya.'],
       post: ['Nenek Aminah sekarang sehat terus. Apotek Kita siap kapan kamu butuh obat atau vitamin.'],
       stages: [
-        { objective: 'Beli Obat di Apotek Kita, lalu antarkan ke Nenek Aminah.', type: 'talkTo', target: 'nenek', items: { obat: 1 },
+        { objective: 'Belikan 1 Obat dari Apotek Kita (Maya), lalu antarkan ke Nenek Aminah.', type: 'talkTo', target: 'nenek', items: { obat: 1 }, shop: 'maya',
           targetLines: ['Oh, obat dari Maya? Terima kasih, Raka. Nenek memang sudah kehabisan. Sampaikan salam Nenek untuk Maya ya.'],
           progress: ['Obatnya bisa dibeli di sini, Raka. Setelah itu antarkan ke Nenek Aminah di kebun.'],
           done: ['Sudah sampai ke Nenek? Bagus. Ini vitamin untukmu, jaga kesehatan juga ya.'],
           reward: { hearts: 1, stamina: 50 } }
       ] },
     { npc: 'ardi', name: 'Ardi', title: 'Bunga untuk Barbershop',
-      intro: ['Raka, barbershop Ardi mau dipercantik. Bawakan dua bunga untuk vas di meja tunggu, setelah itu potong rambutmu gratis selamanya.'],
+      intro: ['Raka, bunga segar itu kesukaan Ardi untuk vas barbershop. Berikan dua bunga, setelah itu potong rambutmu gratis selamanya.'],
       post: ['Mau ganti warna rambut lagi, Raka? Duduk saja, Ardi yang atur gayanya.'],
       stages: [
-        { objective: 'Antarkan 2 Bunga ke Ardi di Barbershop.', type: 'turnin', items: { bunga: 2 },
+        { objective: 'Beri hadiah kesukaan Ardi: 2 Bunga untuk vas Barbershop.', type: 'gift', items: { bunga: 2 },
           progress: ['Dua bunga saja, Raka. Biar pelanggan betah menunggu giliran.'],
           done: ['Vasnya cantik sekarang. Janji Ardi: potong dan ganti warna rambutmu gratis, kapan saja mampir.'],
           reward: { hearts: 1 } }
@@ -3318,17 +3396,12 @@ export function initGame(opts) {
           reward: { hearts: 1, money: 6000 } }
       ] },
     { npc: 'riko', name: 'Mas Riko', title: 'Cek Sinyal Kampung',
-      intro: ['Raka, Mas Riko mau memetakan sinyal kampung. Kunjungi tiga titik tinggi: kebun Kakek, Taman Kampung, dan Gerbang Kampung, lalu lapor.'],
+      intro: ['Raka, Mas Riko mau memetakan sinyal kampung. Kristal Mata dari Gua Mata Satu bisa jadi penguat sinyal; kumpulkan satu untuk Mas Riko.'],
       post: ['Peta sinyal kampung selesai. Tanya Mas Riko kapan saja untuk info cuaca akurat dan kabar orang tuamu.'],
       stages: [
-        { objective: 'Kunjungi 3 titik sinyal: kebun Kakek, Taman Kampung, Gerbang Kampung, lalu lapor ke Mas Riko.', type: 'points',
-          points: [
-            { x: 0, z: -8.2, label: 'Cek sinyal di kebun Kakek' },
-            { x: 0, z: 23, label: 'Cek sinyal di Taman Kampung' },
-            { x: 36.8, z: 52.6, label: 'Cek sinyal di Gerbang Kampung' }
-          ],
-          progress: ['Tiga titik ya: kebun, taman, gerbang. Catat sinyalnya di tiap tempat, Raka.'],
-          done: ['Data lengkap! Mulai sekarang info cuaca Mas Riko akurat untukmu, plus ada pesan dari orang tuamu nanti.'],
+        { objective: 'Kumpulkan 1 Kristal Mata dari Gua Mata Satu untuk penguat sinyal Mas Riko, lalu serahkan ke Mas Riko.', type: 'collect', items: { 'kristal-mata': 1 },
+          progress: ['Satu Kristal Mata dari Gua Mata Satu ya, Raka. Kristalnya memantulkan sinyal dengan baik.'],
+          done: ['Kristalnya sempurna! Mulai sekarang info cuaca Mas Riko akurat untukmu, plus ada pesan dari orang tuamu nanti.'],
           reward: { hearts: 1, money: 4000 } }
       ] }
   ];
@@ -3459,6 +3532,15 @@ export function initGame(opts) {
       return Object.keys(st.items).every(function (id) { return itemQty(id) >= st.items[id]; }) &&
         animalProductCount() >= st.animalNeed;
     }
+    if (st.type === 'harvestCrop' || st.type === 'defeatMinions' || st.type === 'animalCare') {
+      return q.progress >= st.need;
+    }
+    if (st.type === 'collect' || st.type === 'gift') {
+      return Object.keys(st.items).every(function (id) { return itemQty(id) >= st.items[id]; });
+    }
+    if (st.type === 'buyFor') {
+      return !!q.flags['bought_' + st.shop + '_' + st.item] && itemQty(st.item) >= (st.qty || 1);
+    }
     if (st.type === 'waitDays') return state.day - q.acceptedDay >= st.need;
     if (st.type === 'waitDay') return state.day > q.acceptedDay;
     if (st.type === 'return') return true;
@@ -3500,11 +3582,114 @@ export function initGame(opts) {
         parts.push(ITEM_NAMES[id] + ' ' + Math.min(itemQty(id), st.items[id]) + '/' + st.items[id]);
       });
       parts.push('Hasil ternak ' + Math.min(animalProductCount(), st.animalNeed) + '/' + st.animalNeed);
+    } else if (st.type === 'harvestCrop') {
+      parts.push('Panen ' + cropDef(st.crop).name + ' ' + Math.min(q.progress, st.need) + '/' + st.need);
+    } else if (st.type === 'defeatMinions') {
+      parts.push('Anak buah dikalahkan ' + Math.min(q.progress, st.need) + '/' + st.need);
+    } else if (st.type === 'animalCare') {
+      parts.push('Rawat ternak ' + Math.min(q.progress, st.need) + '/' + st.need);
+    } else if (st.type === 'collect' || st.type === 'gift') {
+      Object.keys(st.items).forEach(function (id) {
+        parts.push(ITEM_NAMES[id] + ' ' + Math.min(itemQty(id), st.items[id]) + '/' + st.items[id]);
+      });
+    } else if (st.type === 'buyFor') {
+      parts.push(q.flags['bought_' + st.shop + '_' + st.item]
+        ? ITEM_NAMES[st.item] + ' sudah dibeli, antarkan ke ' + def.name
+        : 'Beli ' + ITEM_NAMES[st.item] + ' di ' + (SHOP_COMMERCE[st.shop] ? SHOP_COMMERCE[st.shop].shopName : st.shop));
     } else if (st.type === 'waitDays') {
       parts.push('Hari merawat kebun ' + Math.min(Math.max(state.day - q.acceptedDay, 0), st.need) + '/' + st.need);
     }
     if (st.beforeHour) parts.push('sebelum jam ' + st.beforeHour + '.00');
     return parts.join(' · ');
+  }
+  /* Misi harian papan: jenis tujuan bergantian mengikuti hari dan
+     bab aktif (antar, panen jenis tertentu, kumpulkan sumber daya,
+     kalahkan anak buah, rawat ternak, sampaikan pesan, belikan
+     barang, beri hadiah kesukaan warga). */
+  var DAILY_TEMPLATES = [
+    { chapter: 0, type: 'harvestCrop', crop: 'kangkung', need: 2, reward: 2000,
+      objective: 'Panen 2 Kangkung hari ini, lalu lapor ke Papan Pengumuman di Taman Kampung.' },
+    { chapter: 0, type: 'harvestCrop', crop: 'bayam', need: 2, reward: 2000,
+      objective: 'Panen 2 Bayam hari ini, lalu lapor ke Papan Pengumuman di Taman Kampung.' },
+    { chapter: 0, type: 'turnin', items: { bunga: 2 }, reward: 2000,
+      objective: 'Antarkan 2 Bunga ke Papan Pengumuman untuk hiasan taman kampung.' },
+    { chapter: 0, type: 'talkTo', target: 'nadia', reward: 2000,
+      objective: 'Sampaikan pesan papan kampung ke Nadia, lalu lapor kembali ke Papan Pengumuman.' },
+    { chapter: 0, type: 'buyFor', item: 'bibit-sawi', shop: 'jaya', qty: 1, reward: 2500,
+      objective: 'Belikan 1 Bibit Sawi dari Toko Kelontong untuk kebun kampung, lalu serahkan ke Papan Pengumuman.' },
+    { chapter: 1, type: 'collect', items: { 'gel-slime': 1 }, reward: 3000,
+      objective: 'Kumpulkan 1 Gel Slime dari Rawa Lendir, lalu serahkan ke Papan Pengumuman.' },
+    { chapter: 1, type: 'defeatMinions', region: 'rawa', need: 2, reward: 3000,
+      objective: 'Kalahkan 2 anak buah di bagian luar Rawa Lendir, lalu lapor ke Papan Pengumuman.' },
+    { chapter: 1, type: 'animalCare', need: 2, reward: 3000,
+      objective: 'Rawat ternak 2 kali (beri pakan atau pungut hasilnya) di kandang, lalu lapor ke Papan Pengumuman.' },
+    { chapter: 1, type: 'harvestCrop', crop: 'sawi', need: 2, reward: 3000,
+      objective: 'Panen 2 Sawi hari ini, lalu lapor ke Papan Pengumuman di Taman Kampung.' },
+    { chapter: 2, type: 'collect', items: { 'kristal-mata': 1 }, reward: 4000,
+      objective: 'Kumpulkan 1 Kristal Mata dari Gua Mata Satu, lalu serahkan ke Papan Pengumuman.' },
+    { chapter: 2, type: 'defeatMinions', region: 'gua-mata', need: 2, reward: 4000,
+      objective: 'Kalahkan 2 anak buah di bagian luar Gua Mata Satu, lalu lapor ke Papan Pengumuman.' },
+    { chapter: 2, type: 'harvestCrop', crop: 'tomat', need: 2, reward: 4000,
+      objective: 'Panen 2 Tomat hari ini, lalu lapor ke Papan Pengumuman di Taman Kampung.' },
+    { chapter: 2, type: 'buyFor', item: 'obat', shop: 'maya', qty: 1, reward: 4500,
+      objective: 'Belikan 1 Obat dari Apotek Kita untuk persediaan kampung, lalu serahkan ke Papan Pengumuman.' },
+    { chapter: 3, type: 'collect', items: { 'bara-abadi': 1 }, reward: 5000,
+      objective: 'Kumpulkan 1 Bara Abadi dari Kawah Tanah Merah, lalu serahkan ke Papan Pengumuman.' },
+    { chapter: 3, type: 'defeatMinions', region: 'kawah', need: 2, reward: 5000,
+      objective: 'Kalahkan 2 anak buah di bagian luar Kawah Tanah Merah, lalu lapor ke Papan Pengumuman.' },
+    { chapter: 3, type: 'harvestCrop', crop: 'labu', need: 1, reward: 5000,
+      objective: 'Panen 1 Labu hari ini, lalu lapor ke Papan Pengumuman di Taman Kampung.' },
+    { chapter: 3, type: 'animalCare', need: 3, reward: 5000,
+      objective: 'Rawat ternak 3 kali (beri pakan atau pungut hasilnya) di kandang, lalu lapor ke Papan Pengumuman.' }
+  ];
+  function dailyTemplate() {
+    var chapter = mainChapterReached();
+    var pool = DAILY_TEMPLATES.filter(function (t) { return t.chapter <= chapter; });
+    var idx = Math.abs(state.day * 7 + chapter * 3) % pool.length;
+    return pool[idx];
+  }
+  function dailyStage() {
+    var q = questState('papan-harian');
+    var tpl = typeof q.flags.tpl === 'number' && DAILY_TEMPLATES[q.flags.tpl]
+      ? DAILY_TEMPLATES[q.flags.tpl] : dailyTemplate();
+    return tpl;
+  }
+  function dailyCompletable() {
+    var q = dailyQuestState();
+    if (q.status !== 'active') return false;
+    var tpl = dailyStage();
+    if (tpl.type === 'harvestCrop' || tpl.type === 'defeatMinions' || tpl.type === 'animalCare') {
+      return q.progress >= tpl.need;
+    }
+    if (tpl.type === 'turnin' || tpl.type === 'collect') {
+      return Object.keys(tpl.items).every(function (id) { return itemQty(id) >= tpl.items[id]; });
+    }
+    if (tpl.type === 'buyFor') {
+      return !!q.flags['bought_' + tpl.shop + '_' + tpl.item] && itemQty(tpl.item) >= (tpl.qty || 1);
+    }
+    if (tpl.type === 'talkTo') return !!q.flags.talked;
+    return false;
+  }
+  function dailyProgressText() {
+    var q = dailyQuestState();
+    var tpl = dailyStage();
+    if (q.status === 'done') return 'Selesai hari ini';
+    if (q.status !== 'active') return 'Belum diambil. Baca Papan Pengumuman.';
+    if (tpl.type === 'harvestCrop') return 'Panen ' + cropDef(tpl.crop).name + ' ' + Math.min(q.progress, tpl.need) + '/' + tpl.need;
+    if (tpl.type === 'defeatMinions') return 'Anak buah dikalahkan ' + Math.min(q.progress, tpl.need) + '/' + tpl.need;
+    if (tpl.type === 'animalCare') return 'Rawat ternak ' + Math.min(q.progress, tpl.need) + '/' + tpl.need;
+    if (tpl.type === 'turnin' || tpl.type === 'collect') {
+      return Object.keys(tpl.items).map(function (id) {
+        return ITEM_NAMES[id] + ' ' + Math.min(itemQty(id), tpl.items[id]) + '/' + tpl.items[id];
+      }).join(' · ');
+    }
+    if (tpl.type === 'buyFor') {
+      return q.flags['bought_' + tpl.shop + '_' + tpl.item]
+        ? ITEM_NAMES[tpl.item] + ' sudah dibeli, serahkan ke papan'
+        : 'Beli ' + ITEM_NAMES[tpl.item] + ' di ' + SHOP_COMMERCE[tpl.shop].shopName;
+    }
+    if (tpl.type === 'talkTo') return q.flags.talked ? 'Pesan tersampaikan, lapor ke papan' : 'Bicara dengan Nadia';
+    return '';
   }
   function dailyQuestState() {
     var q = questState('papan-harian');
@@ -3513,7 +3698,7 @@ export function initGame(opts) {
       q.stage = 0;
       q.progress = 0;
       q.acceptedDay = 0;
-      q.flags = { day: state.day };
+      q.flags = { day: state.day, tpl: DAILY_TEMPLATES.indexOf(dailyTemplate()) };
     }
     return q;
   }
@@ -3550,6 +3735,20 @@ export function initGame(opts) {
     });
     return cards;
   }
+  function questKindLabel(st) {
+    if (!st) return 'Misi';
+    var labels = {
+      turnin: 'Antar Barang', harvestCrop: 'Panen Tanaman', harvestTotal: 'Panen Tanaman',
+      harvestDelta: 'Panen Tanaman', harvestSales: 'Panen & Jual', collect: 'Kumpulkan Sumber Daya',
+      defeatMinions: 'Kalahkan Anak Buah', animalCare: 'Rawat Ternak', talkTo: 'Sampaikan Pesan',
+      talkMany: 'Sampaikan Pesan', buyFor: 'Belikan Barang', gift: 'Beri Hadiah Kesukaan',
+      points: 'Jelajahi Titik', region: 'Pulihkan Wilayah', regions: 'Pulihkan Wilayah',
+      actionCount: 'Rawat Pohon', festival: 'Kumpulkan untuk Festival',
+      waitDay: 'Kembali Besok', waitDays: 'Rawat Kebun', return: 'Lapor Kembali'
+    };
+    if (st.type === 'talkTo' && st.shop) return 'Belikan Barang';
+    return labels[st.type] || 'Misi';
+  }
   function questSummary() {
     if (typeof QUESTS === 'undefined') return [];
     var summaries = QUESTS.map(function (def) {
@@ -3579,23 +3778,24 @@ export function initGame(opts) {
           : def.npc === 'kakek' ? MAIN_CHAPTERS[st.chapter || 0] + ' · Tahap ' + (q.stage + 1) + '/28 ' + st.title + ': ' + st.objective
           : st.objective,
         progress: stageProgressText(def, q),
+        kindLabel: questKindLabel(st),
         reward: questRewardText(def, stageIndex)
       };
     });
     var daily = dailyQuestState();
+    var dtpl = dailyStage();
     summaries.push({
       npc: 'papan-harian', category: 'daily', name: 'Papan Pengumuman', title: 'Misi Harian Papan Pengumuman',
       giverMap: 'Kampung Tengah',
       distanceM: Math.round(Math.hypot(player.x - 2.4, player.z - 19.6)),
-      description: 'Papan pengumuman kampung meminta bantuan panen hari ini.',
-      rewardCards: [{ label: 'Uang', amount: 'Rp2.000' }],
+      description: 'Papan pengumuman kampung meminta bantuan hari ini: ' + dtpl.objective,
+      rewardCards: [{ label: 'Uang', amount: formatRp(dtpl.reward) }],
       locked: false, tracked: trackedQuestId === 'papan-harian',
       status: daily.status, stage: 1, totalStages: 1,
-      objective: 'Panen 1 kangkung hari ini, lalu lapor ke Papan Pengumuman di Taman Kampung.',
-      progress: daily.status === 'active'
-        ? 'Panen hari ini ' + Math.min(Math.max(state.harvested - (daily.flags.base || 0), 0), 1) + '/1'
-        : daily.status === 'done' ? 'Selesai hari ini' : 'Belum diambil. Baca Papan Pengumuman.',
-      reward: 'Rp2.000'
+      objective: dtpl.objective,
+      progress: dailyProgressText(),
+      kindLabel: questKindLabel(dtpl),
+      reward: formatRp(dtpl.reward)
     });
     REGIONS.forEach(function (def) {
       var rs = regionState(def.id);
@@ -3618,6 +3818,7 @@ export function initGame(opts) {
         progress: rs.rewardPending
           ? 'Hadiah tertahan: kosongkan tas lalu bicara dengan ' + def.bossName + '.'
           : rs.status === 'pulih' ? 'Selesai' : 'Kemajuan titik ' + rs.progress + '/' + def.points.length,
+        kindLabel: 'Pulihkan Wilayah',
         reward: ITEM_NAMES[def.resource] + ' x1 + Rp5.000 + kemajuan pohon rambutan'
       });
     });
@@ -3625,6 +3826,9 @@ export function initGame(opts) {
   }
   function harvestPrice() {
     return sellPriceWithSkill('kangkung', HARVEST_PRICE);
+  }
+  function cropSellPrice(cropId) {
+    return sellPriceWithSkill(cropId, cropDef(cropId).sell);
   }
   function shopBuybackPrice(npcId, itemId) {
     var shop = SHOP_COMMERCE[npcId];
@@ -3681,7 +3885,10 @@ export function initGame(opts) {
     var q = questState(def.npc);
     var stageIndex = q.stage;
     var st = questStage(def, q);
-    var removedItems = st.items && (st.type === 'turnin' || st.type === 'talkTo' || st.type === 'festival') ? st.items : null;
+    var removedItems = st.type === 'buyFor'
+      ? (function () { var o = {}; o[st.item] = st.qty || 1; return o; })()
+      : st.items && (st.type === 'turnin' || st.type === 'talkTo' || st.type === 'festival' ||
+        st.type === 'collect' || st.type === 'gift') ? st.items : null;
     if (!rewardFitsBag(st.reward, removedItems)) {
       toast('Tas Raka penuh (100 slot). Hadiah misi ' + def.title +
         ' ditahan: kosongkan tas dulu, lalu bicara lagi dengan ' + def.name +
@@ -3726,7 +3933,7 @@ export function initGame(opts) {
       daily.status = 'offered';
       daily.progress = 0;
       daily.acceptedDay = 0;
-      daily.flags = { day: state.day };
+      daily.flags = { day: state.day, tpl: daily.flags.tpl };
       toast('Misi harian dilepas. Misi kembali ditawarkan di Papan Pengumuman tanpa hukuman.', 4200);
       emitState(); updatePrompt();
       return;
@@ -3758,7 +3965,7 @@ export function initGame(opts) {
     q.progress = 0;
     q.acceptedDay = 0;
     Object.keys(q.flags).forEach(function (key) {
-      if (key.indexOf('p' + q.stage + '_') === 0 || key === 'base' || key === 'raceBase') {
+      if (key.indexOf('p' + q.stage + '_') === 0 || key === 'base' || key === 'raceBase' || key.indexOf('bought_') === 0) {
         delete q.flags[key];
       }
     });
@@ -3766,6 +3973,27 @@ export function initGame(opts) {
     emitState(); updatePrompt();
   }
   function questAction(kind) {
+    var dq = dailyQuestState();
+    if (dq.status === 'active') {
+      var dtpl2 = dailyStage();
+      var dCounted =
+        (dtpl2.type === 'harvestCrop' && kind === 'harvest:' + dtpl2.crop + ':1') ||
+        (dtpl2.type === 'defeatMinions' && kind === 'minion:' + dtpl2.region) ||
+        (dtpl2.type === 'animalCare' && (kind === 'animal-feed' || kind === 'animal-collect'));
+      if (dCounted && dq.progress < dtpl2.need) {
+        dq.progress += 1;
+        toast('Misi Harian (' + questKindLabel(dtpl2) + '): ' + dq.progress + '/' + dtpl2.need + '.', 2600);
+        emitState();
+      }
+      if (dtpl2.type === 'buyFor' && kind === 'buy:' + dtpl2.shop + ':' + dtpl2.item) {
+        dq.flags['bought_' + dtpl2.shop + '_' + dtpl2.item] = true;
+        emitState();
+      }
+      if (dtpl2.type === 'talkTo' && kind === 'talk:' + dtpl2.target) {
+        dq.flags.talked = true;
+        emitState();
+      }
+    }
     QUESTS.forEach(function (def) {
       var q = questState(def.npc);
       if (q.status !== 'active') return;
@@ -3785,6 +4013,23 @@ export function initGame(opts) {
         q.progress += 1;
         toast('Misi ' + def.title + ': ' + q.progress + '/' + st.need + '.', 2400);
         emitState();
+      }
+      var counted = false;
+      if (st.type === 'harvestCrop' && kind === 'harvest:' + st.crop + ':1') counted = true;
+      if (st.type === 'defeatMinions' && kind === 'minion:' + st.region) counted = true;
+      if (st.type === 'animalCare' && (kind === 'animal-feed' || kind === 'animal-collect')) counted = true;
+      if (counted && q.progress < st.need) {
+        q.progress += 1;
+        toast('Misi ' + def.title + ' (' + questKindLabel(st) + '): ' + q.progress + '/' + st.need + '.', 2600);
+        emitState();
+      }
+      if (kind.indexOf('buy:') === 0) {
+        var bp = kind.split(':');
+        if ((st.type === 'buyFor' && st.shop === bp[1] && st.item === bp[2]) ||
+            (st.type === 'talkTo' && st.shop === bp[1] && st.items && st.items[bp[2]])) {
+          q.flags['bought_' + bp[1] + '_' + bp[2]] = true;
+          emitState();
+        }
       }
     });
   }
@@ -3891,6 +4136,13 @@ export function initGame(opts) {
       if (ost.type === 'talkTo' && ost.target === npc.id) {
         if (ost.items && !Object.keys(ost.items).every(function (id) { return itemQty(id) >= ost.items[id]; })) {
           return { lines: ['Kamu belum membawa yang dibutuhkan untuk ' + other.name + ', Raka. Cek panel Misi (L) ya.'], pending: null };
+        }
+        if (ost.shop && ost.items && !Object.keys(ost.items).every(function (id) {
+          return oq.flags['bought_' + ost.shop + '_' + id];
+        })) {
+          return { lines: ['Barang itu harus dibeli dulu di ' +
+            (SHOP_COMMERCE[ost.shop] ? SHOP_COMMERCE[ost.shop].shopName : ost.shop) +
+            ' untuk ' + other.name + ', Raka. Cek panel Misi (L) ya.'], pending: null };
         }
         return { lines: (ost.targetLines || []).concat(ost.done || []).concat(['Hadiahnya: ' + questRewardText(other, oq.stage) + '.']), pending: { def: other, action: 'complete' } };
       }
@@ -4314,6 +4566,154 @@ export function initGame(opts) {
      siluet bukit atau atap tetangga / dinding tebing sesuai tema),
      supaya map menapak di lingkungan utuh, bukan pulau melayang di
      atas bidang biru. Lingkungan sekeliling murni dekorasi latar. */
+
+  /* Perindah map dengan teknik murah saja: petak warna tanah datar,
+     tepi batu, rumput tepi, petak bunga kecil, lampu taman, papan
+     nama, dan pagar tanaman rapi. Semua geometri sederhana, tanpa
+     model berat/partikel, ditempatkan di tepi area bermain supaya
+     jalan tetap bersih dan tidak terhalang. Hanya map aktif dimuat. */
+  function beautifyRouteGround(route, g, b) {
+    var seed = 0;
+    for (var si = 0; si < route.id.length; si++) seed = (seed * 31 + route.id.charCodeAt(si)) % 9973;
+    var rnd = function () { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    var interior = route.surround === 'interior';
+    var wilayah = route.surround === 'wilayah';
+    var sultan = route.id === 'rumah-sultan';
+    var pb = PLAY_BOUNDS[route.id] || [b[0] + 1.2, b[1] - 1.2, b[2] + 1.2, b[3] - 1.2];
+    var gaps = PLAY_GAPS[route.id] || [];
+    var nearGap = function (x, z, r) {
+      return gaps.some(function (gp) { return Math.hypot(x - gp[0], z - gp[1]) < (r || 2.4); });
+    };
+    /* petak variasi warna tanah datar */
+    var patchColors = interior ? [0x000000]
+      : wilayah ? [0xffffff, 0x000000]
+      : [0x5d9c40, 0x7fbc55, 0x68a848, 0x8fca68];
+    var patchCount = interior ? 0 : 24;
+    for (var pi = 0; pi < patchCount; pi++) {
+      var px = b[0] + 2 + rnd() * (route.width - 4);
+      var pz = b[2] + 2 + rnd() * (route.depth - 4);
+      var pr = 1.6 + rnd() * 3.2;
+      var baseCol = new THREE.Color(wilayah ? route.groundColor : patchColors[pi % patchColors.length]);
+      if (wilayah) baseCol.multiplyScalar(pi % 2 ? 1.18 : 0.82);
+      var patch = new THREE.Mesh(new THREE.CircleGeometry(pr, 18),
+        new THREE.MeshStandardMaterial({ color: baseCol, roughness: 1, transparent: true, opacity: 0.32 }));
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.set(px, 0.001 + pi * 0.0004, pz);
+      patch.scale.set(1, 0.62 + rnd() * 0.5, 1);
+      patch.receiveShadow = true;
+      patch.castShadow = false;
+      g.add(patch);
+    }
+    if (interior) {
+      /* karpet tengah, lis dinding, pot sudut, lampu gantung sederhana */
+      var rug = new THREE.Mesh(new THREE.PlaneGeometry(route.width * 0.52, route.depth * 0.44),
+        new THREE.MeshStandardMaterial({ color: 0x9c4a3c, roughness: 1 }));
+      rug.rotation.x = -Math.PI / 2;
+      rug.position.set(route.centerX, 0.012, route.centerZ + 0.6);
+      rug.receiveShadow = true;
+      g.add(rug);
+      var rugInner = new THREE.Mesh(new THREE.PlaneGeometry(route.width * 0.44, route.depth * 0.36),
+        new THREE.MeshStandardMaterial({ color: 0xc47b58, roughness: 1 }));
+      rugInner.rotation.x = -Math.PI / 2;
+      rugInner.position.set(route.centerX, 0.02, route.centerZ + 0.6);
+      rugInner.receiveShadow = true;
+      g.add(rugInner);
+      [[b[0] + 1.1, b[2] + 1.1], [b[1] - 1.1, b[2] + 1.1]].forEach(function (c) {
+        cyl(0.34, 0.26, 0.55, 0xb56545, c[0], 0.28, c[1], g, 10).castShadow = false;
+        ball(0.48, 0x3c9142, c[0], 0.95, c[1], g, 0.9).castShadow = false;
+        ball(0.1, 0xff8fab, c[0] + 0.3, 1.2, c[1] + 0.15, g, 0.7).castShadow = false;
+      });
+      [-4.5, 0, 4.5].forEach(function (off) {
+        cyl(0.03, 0.03, 0.7, 0x5b4632, route.centerX + off, 3.05, route.centerZ, g, 6).castShadow = false;
+        var bulb = ball(0.17, 0xffe6a3, route.centerX + off, 2.62, route.centerZ, g, 0.4);
+        bulb.material = new THREE.MeshStandardMaterial({ color: 0xffe6a3, emissive: 0xffc766, emissiveIntensity: 0.55, roughness: 0.4 });
+        bulb.castShadow = false;
+      });
+      return;
+    }
+    /* tepi batu + rumput tepi di sepanjang batas area bermain */
+    var stoneColor = wilayah ? 0x8d8578 : 0xb8b0a0;
+    var edgePoints = [];
+    for (var ex = pb[0] + 0.8; ex <= pb[1] - 0.8; ex += 2.9) {
+      edgePoints.push([ex, pb[2] + 0.45]); edgePoints.push([ex, pb[3] - 0.45]);
+    }
+    for (var ez = pb[2] + 0.8; ez <= pb[3] - 0.8; ez += 2.9) {
+      edgePoints.push([pb[0] + 0.45, ez]); edgePoints.push([pb[1] - 0.45, ez]);
+    }
+    edgePoints.forEach(function (pt, i) {
+      if (nearGap(pt[0], pt[1])) return;
+      var stone = ball(0.21, stoneColor, pt[0], 0.1, pt[1], g, 0.95);
+      stone.scale.set(1.25, 0.55, 0.9);
+      stone.castShadow = false;
+      if (!wilayah && i % 2 === 0) {
+        var tuft = mesh(new THREE.ConeGeometry(0.17, 0.42, 6), mat(i % 4 ? 0x4d9e4a : 0x63b455, 0.95),
+          pt[0] + 0.55, 0.2, pt[1] + (pt[1] < route.centerZ ? 0.3 : -0.3), g);
+        tuft.castShadow = false;
+      }
+    });
+    /* petak bunga kecil di sudut-sudut area bermain */
+    var flowerColors = sultan ? [0xe63950, 0xf7d154, 0xffffff, 0xe63950]
+      : wilayah ? [0xcfd8dc, 0xffe6a3]
+      : [0xff8fab, 0xf7d154, 0xffffff, 0xb388ff];
+    var corners = [
+      [pb[0] + 1.7, pb[2] + 1.7], [pb[1] - 1.7, pb[2] + 1.7],
+      [pb[0] + 1.7, pb[3] - 1.7], [pb[1] - 1.7, pb[3] - 1.7]
+    ];
+    corners.forEach(function (c, ci) {
+      if (nearGap(c[0], c[1], 3)) return;
+      var bed = box(2.2, 0.16, 1.1, sultan ? 0x7a5a3a : 0x6b4a2f, c[0], 0.08, c[1], g, 1);
+      bed.castShadow = false;
+      for (var fi = 0; fi < 6; fi++) {
+        var fx = c[0] - 0.85 + (fi % 3) * 0.85;
+        var fz = c[1] - 0.26 + Math.floor(fi / 3) * 0.52;
+        ball(0.17, 0x3c9142, fx, 0.28, fz, g, 0.92).castShadow = false;
+        ball(0.1, flowerColors[(ci + fi) % flowerColors.length], fx, 0.46, fz, g, 0.7).castShadow = false;
+      }
+    });
+    /* lampu taman di dekat gerbang/sudut (tidak menghalangi jalan) */
+    var lampSpots = gaps.length
+      ? gaps.map(function (gp) { return [gp[0] + 2.7, gp[1] + (gp[1] <= pb[2] + 0.1 ? 1.1 : gp[1] >= pb[3] - 0.1 ? -1.1 : 1.4)]; })
+      : [[pb[0] + 1.4, pb[2] + 3.2], [pb[1] - 1.4, pb[3] - 3.2]];
+    lampSpots.forEach(function (lp) {
+      var lx = Math.max(pb[0] + 0.7, Math.min(pb[1] - 0.7, lp[0]));
+      var lz = Math.max(pb[2] + 0.7, Math.min(pb[3] - 0.7, lp[1]));
+      cyl(0.05, 0.07, 1.9, sultan ? 0x8a6d2f : 0x44503f, lx, 0.95, lz, g, 8).castShadow = false;
+      var lampBall = ball(0.19, 0xffe6a3, lx, 2.05, lz, g, 0.4);
+      lampBall.material = new THREE.MeshStandardMaterial({
+        color: 0xffe6a3, emissive: 0xffc766, emissiveIntensity: 0.5, roughness: 0.4 });
+      lampBall.castShadow = false;
+      cyl(0.26, 0.3, 0.12, sultan ? 0x8a6d2f : 0x44503f, lx, 2.28, lz, g, 8).castShadow = false;
+    });
+    /* papan nama sederhana di dekat gerbang pertama / tepi masuk */
+    var signAt = gaps.length ? [gaps[0][0] - 2.7, gaps[0][1] + (gaps[0][1] <= pb[2] + 0.1 ? 1.2 : -1.2)]
+      : [pb[0] + 2.2, pb[3] - 1.6];
+    var sx2 = Math.max(pb[0] + 0.9, Math.min(pb[1] - 0.9, signAt[0]));
+    var sz2 = Math.max(pb[2] + 0.9, Math.min(pb[3] - 0.9, signAt[1]));
+    cyl(0.05, 0.05, 1.25, 0x6b4a2f, sx2 - 0.55, 0.62, sz2, g, 7).castShadow = false;
+    cyl(0.05, 0.05, 1.25, 0x6b4a2f, sx2 + 0.55, 0.62, sz2, g, 7).castShadow = false;
+    var board = box(1.7, 0.62, 0.09, sultan ? 0x8a6d2f : 0x9c6b3f, sx2, 1.35, sz2, g, 0.9);
+    board.castShadow = false;
+    var boardFace = box(1.5, 0.42, 0.03, 0xf3e5c8, sx2, 1.35, sz2 + 0.06, g, 0.9);
+    boardFace.castShadow = false;
+    if (sultan) {
+      /* pagar tanaman rapi berpola + petak bunga kotak-kotak mewah */
+      for (var hx = pb[0] + 2; hx <= pb[1] - 2; hx += 2.1) {
+        if (nearGap(hx, pb[2] + 0.9) || nearGap(hx, pb[3] - 0.9)) continue;
+        var hedge1 = box(1.9, 0.62, 0.55, 0x2e6b34, hx, 0.31, pb[2] + 0.9, g, 0.95);
+        hedge1.castShadow = false;
+        var hedge2 = box(1.9, 0.62, 0.55, 0x357a44, hx, 0.31, pb[3] - 0.9, g, 0.95);
+        hedge2.castShadow = false;
+      }
+      for (var qx = 0; qx < 4; qx++) {
+        for (var qz = 0; qz < 2; qz++) {
+          var tile = box(0.72, 0.1, 0.72, (qx + qz) % 2 ? 0xe63950 : 0xf7d154,
+            pb[0] + 3.4 + qx * 0.8, 0.06, pb[3] - 2.6 + qz * 0.8, g, 0.9);
+          tile.castShadow = false;
+        }
+      }
+    }
+  }
+
   function buildRouteGround(route) {
     if (routeGrounds[route.id]) return;
     var g = new THREE.Group();
@@ -4357,6 +4757,7 @@ export function initGame(opts) {
       var east = box(0.3, 3.4, route.depth, wallColor, b[1] - 0.15, 1.7, route.centerZ, g, 0.92);
       var south = box(route.width, 0.55, 0.3, wallColor, route.centerX, 0.27, b[3] - 0.15, g, 0.92);
       [north, west, east, south].forEach(function (w) { w.castShadow = false; });
+      beautifyRouteGround(route, g, b);
       return;
     }
 
@@ -4449,6 +4850,7 @@ export function initGame(opts) {
         }
       }
     }
+    beautifyRouteGround(route, g, b);
     /* pohon dekorasi lahan perluasan dari modul map: ikut jadi penabrak */
     route.trees.forEach(function (t) {
       CIRCLE_COLLIDERS.push({ x: t[0], z: t[1], r: 0.42 * t[2] });
@@ -4722,7 +5124,7 @@ export function initGame(opts) {
     if (externalPaused) return;
     if (k === 'e' || k === ' ') doAction();
     if (k === '1') setTool('cangkul');
-    if (k === '2') setTool('bibit');
+    if (k === '2') { if (state.tool === 'bibit') { cycleSeed(); updatePrompt(); } else setTool('bibit'); }
     if (k === '3') setTool('gembor');
     if (k === '4') setTool('tangan');
     if (k === '5') setWeapon('sabit');
@@ -4778,7 +5180,9 @@ export function initGame(opts) {
   });
   document.querySelectorAll('.tool').forEach(function (btn) {
     btn.addEventListener('click', function (e) {
-      ensureAudio(); setTool(btn.getAttribute('data-tool'));
+      ensureAudio();
+      if (btn.getAttribute('data-tool') === 'bibit' && state.tool === 'bibit') { cycleSeed(); updatePrompt(); }
+      else setTool(btn.getAttribute('data-tool'));
       e.currentTarget.blur(); grabFocus();
     });
   });
@@ -4908,7 +5312,9 @@ export function initGame(opts) {
     var h = Math.floor(state.minutes / 60), m = Math.floor(state.minutes % 60);
     el.clock.textContent = (h < 10 ? '0' : '') + h + '.' + (m < 10 ? '0' : '') + m;
     el.money.textContent = formatRp(state.money);
-    el.harvest.textContent = itemQty('bibit-kangkung') + ' / ' + itemQty('kangkung');
+    el.harvest.textContent =
+      CROP_IDS.reduce(function (sum, id) { return sum + itemQty(seedItemId(id)); }, 0) + ' / ' +
+      CROP_IDS.reduce(function (sum, id) { return sum + itemQty(id); }, 0);
     emitState();
     el.staminaNum.textContent = Math.round(state.stamina);
     el.staminaFill.style.width = Math.max(0, state.stamina) + '%';
@@ -4981,7 +5387,12 @@ export function initGame(opts) {
     return -1;
   }
 
-  var STAGE_NAMES = ['tunas kangkung', 'kangkung sedang tumbuh', 'kangkung siap panen'];
+  function stageName(plot) {
+    var nm = cropDef(plot.crop).name;
+    return plot.stage >= 2 ? nm + ' siap panen'
+      : plot.stage === 1 ? nm + ' sedang tumbuh (' + (plot.growth || 0) + '/' + (plot.need || 2) + ' hari)'
+      : 'tunas ' + nm + ' (' + (plot.growth || 0) + '/' + (plot.need || 2) + ' hari)';
+  }
   function plotHint(plot) {
     if (!plot) return null;
     if (state.fertilizerMode) {
@@ -4995,20 +5406,27 @@ export function initGame(opts) {
         : 'Petak kosong. Pakai <b>Cangkul (1)</b> dulu.';
     }
     if (plot.status === 'tercangkul') {
-      if (state.tool === 'bibit') return itemQty('bibit-kangkung') > 0
-        ? '<b>E</b> Tanam bibit kangkung (sisa ' + itemQty('bibit-kangkung') + ' di tas)'
-        : 'Bibit di tas habis. Panen dan jual kangkung dulu.';
+      if (state.tool === 'bibit') {
+        var seedNow = currentSeed();
+        var seedQty = itemQty(seedItemId(seedNow));
+        return seedQty > 0
+          ? '<b>E</b> Tanam ' + ITEM_NAMES[seedItemId(seedNow)] + ' ×' + seedQty +
+            ' · ' + cropNeedDays(seedNow) + ' hari' +
+            (cropDef(seedNow).seasons.indexOf(seasonName()) >= 0 ? ' · musim cocok' : ' · luar musim +1') +
+            ' · <b>2</b> ganti bibit'
+          : 'Bibit di tas habis. Beli bibit di Toko Kelontong atau Warung Madura.';
+      }
       if (state.tool === 'gembor') return plot.watered ? 'Petak sudah basah.' : '<b>E</b> Siram petak';
       return 'Petak tercangkul. Tanam <b>Bibit (2)</b>.';
     }
     /* tertanam */
     if (plot.stage >= 2) {
       return state.tool === 'tangan'
-        ? '<b>E</b> Panen kangkung (masuk tas)'
-        : 'Siap panen. Pakai <b>Panen (4)</b>.';
+        ? '<b>E</b> Panen ' + cropDef(plot.crop).name + ' (masuk tas)'
+        : cropDef(plot.crop).name + ' siap panen. Pakai <b>Panen (4)</b>.';
     }
-    if (state.tool === 'gembor') return plot.watered ? STAGE_NAMES[plot.stage] + ', sudah disiram hari ini.' : '<b>E</b> Siram ' + STAGE_NAMES[plot.stage];
-    return STAGE_NAMES[plot.stage] + (plot.watered ? ', sudah disiram.' : ', belum disiram hari ini. Pakai <b>Gembor (3)</b>.');
+    if (state.tool === 'gembor') return plot.watered ? stageName(plot) + ', sudah disiram hari ini.' : '<b>E</b> Siram ' + stageName(plot);
+    return stageName(plot) + (plot.watered ? ', sudah disiram.' : ', belum disiram hari ini. Pakai <b>Gembor (3)</b>.');
   }
   function updatePrompt() {
     if (state.dialogOpen || state.sleeping || externalPaused) {
@@ -5061,10 +5479,15 @@ export function initGame(opts) {
         ? '<b>E</b> Ketuk pintu ' + npc.name
         : '<b>E</b> Bicara dengan ' + npc.name); }
     else if (nearShip()) { updateToolbarContext(null);
-      var kq = itemQty('kangkung');
-      html = kq > 0
-        ? '<b>E</b> Jual ' + kq + ' Kangkung di kotak penjualan (+' + formatRp(kq * harvestPrice()) + ')'
-        : 'Kotak penjualan. Bawa Kangkung dari tas untuk dijual di sini.';
+      var bagCrops = CROP_IDS.filter(function (id) { return itemQty(id) > 0; });
+      var bagValue = bagCrops.reduce(function (sum, id) {
+        return sum + itemQty(id) * cropSellPrice(id);
+      }, 0);
+      html = bagCrops.length
+        ? '<b>E</b> Jual hasil panen di kotak penjualan (' +
+          bagCrops.map(function (id) { return itemQty(id) + ' ' + cropDef(id).name; }).join(', ') +
+          ') +' + formatRp(bagValue)
+        : 'Kotak penjualan. Bawa hasil panen dari tas untuk dijual di sini.';
     }
     else if (nearCompost()) { updateToolbarContext(null); html = state.compostAvailable
       ? '<b>E</b> Ambil Pupuk Kompos'
@@ -5140,15 +5563,22 @@ export function initGame(opts) {
     var npc = nearNpc();
     if (npc) { openDialog(npc); return; }
     if (nearShip()) {
-      var kq = itemQty('kangkung');
-      if (kq <= 0) { toast('Tidak ada Kangkung di tas. Panen dulu, lalu jual di kotak ini.'); sfx('salah'); return; }
-      removeItem('kangkung', kq);
-      state.money += kq * harvestPrice();
-      state.salesTotal = (state.salesTotal || 0) + kq * harvestPrice();
+      var sellIds = CROP_IDS.filter(function (id) { return itemQty(id) > 0; });
+      if (!sellIds.length) { toast('Tidak ada hasil panen di tas. Panen dulu, lalu jual di kotak ini.'); sfx('salah'); return; }
+      var sellTotal = 0;
+      var sellParts = [];
+      sellIds.forEach(function (id) {
+        var qty = itemQty(id);
+        sellTotal += qty * cropSellPrice(id);
+        sellParts.push(qty + ' ' + cropDef(id).name);
+        removeItem(id, qty);
+      });
+      state.money += sellTotal;
+      state.salesTotal = (state.salesTotal || 0) + sellTotal;
       player.actionAnim = 1;
       burst(SHIP_POS.x, 1.0, SHIP_POS.z, 0xffd93b, 18, 1.6, 2.0);
       sfx('panen');
-      toast(kq + ' Kangkung terjual, +' + formatRp(kq * harvestPrice()) + '. Uangmu sekarang ' + formatRp(state.money) + '.');
+      toast(sellParts.join(', ') + ' terjual, +' + formatRp(sellTotal) + '. Uangmu sekarang ' + formatRp(state.money) + '.');
       updateHUD(); updatePrompt();
       return;
     }
@@ -5216,10 +5646,11 @@ export function initGame(opts) {
     }
     if (state.fertilizerMode) {
       if (plot.status !== 'tertanam') { toast('Pupuk dipakai di petak yang sudah ditanami.'); sfx('salah'); return; }
-      if (plot.stage >= 2) { toast('Kangkung ini sudah siap panen, tidak perlu pupuk.'); sfx('salah'); return; }
+      if (plot.stage >= 2) { toast(cropDef(plot.crop).name + ' ini sudah siap panen, tidak perlu pupuk.'); sfx('salah'); return; }
       if (itemQty('pupuk') <= 0) { state.fertilizerMode = false; toast('Pupuk Kompos di tas habis.'); sfx('salah'); return; }
       removeItem('pupuk', 1);
-      plot.stage += 1;
+      plot.growth = Math.min(plot.need || 2, (plot.growth || 0) + 1);
+      syncPlotStage(plot);
       refreshPlot(plot);
       questAction('fertilize');
       gainSkillXp('bertani', 5);
@@ -5228,8 +5659,8 @@ export function initGame(opts) {
       sfx('bibit');
       if (itemQty('pupuk') <= 0) state.fertilizerMode = false;
       toast(plot.stage >= 2
-        ? 'Dipupuk! Kangkung langsung siap panen.'
-        : 'Dipupuk! Tanaman tumbuh satu tahap lebih cepat.');
+        ? 'Dipupuk! ' + cropDef(plot.crop).name + ' langsung siap panen.'
+        : 'Dipupuk! ' + cropDef(plot.crop).name + ' tumbuh 1 hari lebih cepat.');
       updateHUD(); updatePrompt();
       return;
     }
@@ -5267,7 +5698,7 @@ export function initGame(opts) {
       });
       sfx('cangkul');
       gainSkillXp('bertani', 5 * diggable.length);
-      toast(diggable.length + ' petak tercangkul. Sekarang tanam Bibit Kangkung (tombol 2).');
+      toast(diggable.length + ' petak tercangkul. Sekarang tanam bibit pilihanmu (tombol 2, tekan lagi untuk ganti jenis).');
     } else if (state.tool === 'bibit') {
       var plantable = farmTargets.filter(function (t) { return t.status === 'tercangkul'; });
       if (!plantable.length) {
@@ -5275,20 +5706,26 @@ export function initGame(opts) {
           : 'Cangkul dulu petaknya (tombol 1), baru tanam bibit.');
         sfx('salah'); return;
       }
-      plantable = plantable.slice(0, Math.max(0, itemQty('bibit-kangkung')));
+      var seedCrop = currentSeed();
+      selectedSeed = seedCrop;
+      plantable = plantable.slice(0, Math.max(0, itemQty(seedItemId(seedCrop))));
       if (!plantable.length) {
-        toast('Bibit Kangkung di tas habis. Jual hasil panen di kotak gudang, atau rawat yang sudah tertanam.');
+        toast(ITEM_NAMES[seedItemId(seedCrop)] + ' di tas habis. Beli bibit di Toko Kelontong (lengkap) atau Warung Madura, atau tekan 2 untuk ganti jenis bibit.');
         sfx('salah'); return;
       }
       if (!spendStamina('bibit', plantable.length)) return;
+      var needDays = cropNeedDays(seedCrop);
       plantable.forEach(function (t) {
-        removeItem('bibit-kangkung', 1);
-        t.status = 'tertanam'; t.stage = 0; refreshPlot(t);
+        removeItem(seedItemId(seedCrop), 1);
+        t.status = 'tertanam'; t.crop = seedCrop; t.growth = 0; t.need = needDays;
+        syncPlotStage(t); refreshPlot(t);
         burst(t.x, 0.35, t.z, 0x63d06e, 6, 1.0, 1.1);
       });
       sfx('bibit');
       gainSkillXp('bertani', 5 * plantable.length);
-      toast(plantable.length + ' bibit kangkung tertanam. Siram dengan Gembor (tombol 3) supaya tumbuh.');
+      toast(plantable.length + ' ' + ITEM_NAMES[seedItemId(seedCrop)] + ' tertanam. Tumbuh ' + needDays +
+        ' hari disiram' + (cropDef(seedCrop).seasons.indexOf(seasonName()) >= 0 ? ' (musim cocok).' : ' (luar musim cocok, +1 hari).') +
+        ' Siram dengan Gembor (tombol 3).');
     } else if (state.tool === 'gembor') {
       var waterable = farmTargets.filter(function (t) {
         return t.status !== 'kosong' && !t.watered;
@@ -5315,29 +5752,35 @@ export function initGame(opts) {
       });
       if (!harvestable.length) {
         toast(plot.status !== 'tertanam' ? 'Belum ada tanaman di petak ini.'
-          : 'Kangkungnya masih ' + (plot.stage === 0 ? 'tunas' : 'sedang tumbuh') + '. Siram tiap hari, panen setelah siap.');
+          : stageName(plot) + '. Siram tiap hari, panen setelah siap.');
         sfx('salah'); return;
       }
       if (!spendStamina('tangan', harvestable.length)) return;
       var gained = 0;
+      var gainedByCrop = {};
       harvestable.forEach(function (t) {
-        t.status = 'kosong'; t.stage = -1; t.watered = false; refreshPlot(t);
+        var cropId = t.crop || 'kangkung';
+        t.status = 'kosong'; t.stage = -1; t.watered = false; t.growth = 0; refreshPlot(t);
         state.harvested += 1;
         var qty = 1;
         if (Math.random() * 100 < (skillLevel('bertani') - 1) * 3) qty = 2;
         gained += qty;
-        addItem('kangkung', qty);
+        gainedByCrop[cropId] = (gainedByCrop[cropId] || 0) + qty;
+        addItem(cropId, qty);
+        questAction('harvest:' + cropId + ':1');
         burst(t.x, 0.7, t.z, 0xffd93b, 12, 1.8, 2.0);
       });
+      var gainedText = Object.keys(gainedByCrop).map(function (id) {
+        return gainedByCrop[id] + ' ' + cropDef(id).name;
+      }).join(', ');
       sfx('panen');
       gainSkillXp('bertani', 10 * harvestable.length);
       if (!state.firstHarvestDone) {
         state.firstHarvestDone = true;
         updateTreeHealth();
-        toast('Panen pertama! Kangkung masuk tas. Jual di kotak penjualan dekat gudang. Lihat, tunas hijau muncul di pohon rambutan.', 3000);
+        toast('Panen pertama! ' + gainedText + ' masuk tas. Jual di kotak penjualan dekat gudang. Lihat, tunas hijau muncul di pohon rambutan.', 3000);
       } else {
-        toast(gained + ' Kangkung dipanen dari ' + harvestable.length +
-          ' petak dan masuk tas (sekarang ' + itemQty('kangkung') + ' ikat).');
+        toast(gainedText + ' dipanen dari ' + harvestable.length + ' petak dan masuk tas.');
       }
     }
     updateHUD();
@@ -5682,6 +6125,7 @@ export function initGame(opts) {
     }
     sfx('panen');
     toast(msg, 3400);
+    if (!eatNow) questAction('buy:' + npcId + ':' + itemId);
     emitState(); updateHUD();
     return { ok: true, message: msg };
   }
@@ -5802,9 +6246,10 @@ export function initGame(opts) {
         return false;
       }
       removeItem(itemId, 1);
-      plot.stage += 1;
+      plot.growth = Math.min(plot.need || 2, (plot.growth || 0) + 1);
+      syncPlotStage(plot);
       refreshPlot(plot);
-      toast(ITEM_NAMES[itemId] + ' dipakai. Tanaman tumbuh satu tahap lebih cepat.');
+      toast(ITEM_NAMES[itemId] + ' dipakai. ' + cropDef(plot.crop).name + ' tumbuh 1 hari lebih cepat.');
       emitState(); updateHUD(); updatePrompt();
       return true;
     }
@@ -5904,39 +6349,48 @@ export function initGame(opts) {
   }
   function acceptDailyQuest() {
     var q = dailyQuestState();
+    var tpl = dailyStage();
     q.status = 'active';
     q.acceptedDay = state.day;
-    q.flags = { day: state.day, base: state.harvested };
-    toast('Misi diambil: Misi Harian Papan Pengumuman. Panen 1 kangkung hari ini. Hadiah: Rp2.000. Lihat panel Misi (L).', 5200);
+    q.progress = 0;
+    q.flags = { day: state.day, tpl: DAILY_TEMPLATES.indexOf(tpl) };
+    toast('Misi diambil: Misi Harian (' + questKindLabel(tpl) + '). ' + tpl.objective +
+      ' Hadiah: ' + formatRp(tpl.reward) + '. Lihat panel Misi (L).', 5200);
     emitState(); updatePrompt();
   }
   function completeDailyQuest() {
     var q = dailyQuestState();
-    if (q.status !== 'active') return;
+    if (q.status !== 'active' || !dailyCompletable()) return;
+    var tpl = dailyStage();
+    if (tpl.type === 'turnin' || tpl.type === 'collect') {
+      Object.keys(tpl.items).forEach(function (id) { removeItem(id, tpl.items[id]); });
+    }
+    if (tpl.type === 'buyFor') removeItem(tpl.item, tpl.qty || 1);
     q.status = 'done';
-    q.flags = { day: state.day, base: q.flags.base || 0 };
-    state.money += 2000;
-    toast('Misi selesai! Hadiah: Rp2.000 dari Misi Harian Papan Pengumuman. Uangmu sekarang ' + formatRp(state.money) + '.', 6200);
+    q.flags = { day: state.day, tpl: DAILY_TEMPLATES.indexOf(tpl) };
+    state.money += tpl.reward;
+    toast('Misi selesai! Hadiah: ' + formatRp(tpl.reward) + ' dari Misi Harian Papan Pengumuman. Uangmu sekarang ' + formatRp(state.money) + '.', 6200);
     sfx('panen');
     emitState(); updateHUD(); updatePrompt();
   }
   function dailyQuestDialog() {
     var q = dailyQuestState();
+    var tpl = dailyStage();
     if (q.status === 'done') {
-      return { lines: ['Misi harian hari ini sudah selesai dan hadiah Rp2.000 sudah diterima. Besok ada misi harian baru.'], pending: null };
+      return { lines: ['Misi harian hari ini sudah selesai dan hadiah ' + formatRp(tpl.reward) + ' sudah diterima. Besok ada misi harian baru.'], pending: null };
     }
     if (q.status === 'active') {
-      var doneCount = Math.min(Math.max(state.harvested - (q.flags.base || 0), 0), 1);
-      if (doneCount >= 1) {
-        return { lines: ['Kangkung hasil panen hari ini tercatat di papan. Kerja bagus, Raka!'], pending: { action: 'complete-daily' } };
+      if (dailyCompletable()) {
+        return { lines: ['Pekerjaan hari ini tercatat selesai di papan. Kerja bagus, Raka!'], pending: { action: 'complete-daily' } };
       }
-      return { lines: ['Misi harian berjalan: panen 1 kangkung hari ini, lalu lapor ke papan ini. Hadiah: Rp2.000.'], pending: null };
+      return { lines: ['Misi harian berjalan (' + questKindLabel(tpl) + '): ' + tpl.objective +
+        ' Kemajuan: ' + dailyProgressText() + '. Hadiah: ' + formatRp(tpl.reward) + '.'], pending: null };
     }
     q.status = 'offered';
     return {
       lines: [
-        'Pengumuman hari ini: panen 1 kangkung hari ini, lalu lapor kembali ke papan ini.',
-        'Hadiahnya Rp2.000. Mau mengambil pekerjaan hari ini?'
+        'Pengumuman hari ini (' + questKindLabel(tpl) + '): ' + tpl.objective,
+        'Hadiahnya ' + formatRp(tpl.reward) + '. Mau mengambil pekerjaan hari ini?'
       ],
       pending: { action: 'accept-daily' }
     };
@@ -6065,8 +6519,10 @@ export function initGame(opts) {
       var grown = 0, ready = 0, thirsty = 0;
       plots.forEach(function (plot) {
         if (plot.status === 'tertanam') {
-          if (plot.watered && plot.stage < 2) { plot.stage += 1; grown += 1; }
-          else if (!plot.watered && plot.stage < 2) thirsty += 1;
+          if (plot.watered && (plot.growth || 0) < (plot.need || 2)) {
+            plot.growth = (plot.growth || 0) + 1; grown += 1;
+          } else if (!plot.watered && (plot.growth || 0) < (plot.need || 2)) thirsty += 1;
+          syncPlotStage(plot);
           if (plot.stage >= 2) ready += 1;
         }
         plot.watered = false;
@@ -7214,6 +7670,51 @@ export function initGame(opts) {
     if (npc.id === 'rina') return 'interior-indomaret';
     return mapIdForPoint(npc.pos.x, npc.pos.z);
   }
+  /* Target penanda/jalur untuk jenis tujuan baru: petak kebun,
+     gerbang wilayah, kandang, atau toko; null = kembali ke pemberi. */
+  var RESOURCE_REGION = {
+    'gel-slime': 'rawa', 'batu-inti': 'tebing', 'kristal-mata': 'gua-mata',
+    'guano': 'gua-sayap', 'bara-abadi': 'kawah'
+  };
+  function npcGuideTarget(npcId, isMain) {
+    var found = null;
+    NPCS.concat(EXTRA_TALK).forEach(function (n) { if (n.id === npcId) found = n; });
+    return found ? { x: found.pos.x, z: found.pos.z, map: npcMapId(found), main: isMain } : null;
+  }
+  function regionGuideTarget(regionId, isMain) {
+    var rd = REGION_BY_ID[regionId];
+    return rd ? { x: rd.entrance.x, z: rd.entrance.z, map: mapIdForPoint(rd.entrance.x, rd.entrance.z), main: isMain } : null;
+  }
+  function stageGuideTarget(st, q, isMain) {
+    if (!st) return null;
+    if (st.type === 'harvestCrop' && q.progress < st.need) {
+      return { x: plots[14].x, z: plots[14].z, map: 'kebun', main: isMain };
+    }
+    if (st.type === 'defeatMinions' && q.progress < st.need) {
+      return regionGuideTarget(st.region, isMain);
+    }
+    if (st.type === 'animalCare' && q.progress < st.need) {
+      return { x: -9.7, z: 6.7, map: 'kebun', main: isMain };
+    }
+    if (st.type === 'buyFor' && !q.flags['bought_' + st.shop + '_' + st.item]) {
+      return npcGuideTarget(st.shop, isMain);
+    }
+    if (st.type === 'talkTo' && st.shop && st.items &&
+        !Object.keys(st.items).every(function (id) { return q.flags['bought_' + st.shop + '_' + id]; })) {
+      return npcGuideTarget(st.shop, isMain);
+    }
+    if ((st.type === 'collect' || st.type === 'gift' || st.type === 'turnin') && st.items) {
+      var missing = Object.keys(st.items).filter(function (id) { return itemQty(id) < st.items[id]; });
+      for (var i = 0; i < missing.length; i++) {
+        if (RESOURCE_REGION[missing[i]]) return regionGuideTarget(RESOURCE_REGION[missing[i]], isMain);
+        if (CROPS[missing[i]]) return { x: plots[14].x, z: plots[14].z, map: 'kebun', main: isMain };
+      }
+    }
+    if (st.type === 'talkTo' && st.target && !q.flags.talked && st.target === 'nadia') {
+      return npcGuideTarget('nadia', isMain);
+    }
+    return null;
+  }
   function trackedQuestTarget() {
     if (trackedQuestId === 'none') return null; /* Berhenti Ikuti */
     var summaries = questSummary();
@@ -7239,6 +7740,9 @@ export function initGame(opts) {
       if (rdef) return { x: rdef.entrance.x, z: rdef.entrance.z, map: mapIdForPoint(rdef.entrance.x, rdef.entrance.z), main: isMain };
     }
     if (chosen.npc === 'papan-harian') {
+      var dtpl3 = dailyStage();
+      var dTarget = stageGuideTarget(dtpl3, dailyQuestState(), false);
+      if (dTarget) return dTarget;
       return { x: 2.4, z: 19.6, map: 'taman', main: false };
     }
     var def = QUEST_BY_NPC[chosen.npc];
@@ -7256,6 +7760,8 @@ export function initGame(opts) {
         var rd = REGION_BY_ID[st.region];
         return { x: rd.entrance.x, z: rd.entrance.z, map: mapIdForPoint(rd.entrance.x, rd.entrance.z), main: isMain };
       }
+      var guideTarget = stageGuideTarget(st, q, isMain);
+      if (guideTarget) return guideTarget;
       if (st.type === 'talkTo' && st.target) {
         var targetNpc = null;
         NPCS.concat(EXTRA_TALK).forEach(function (n) { if (n.id === st.target) targetNpc = n; });
@@ -7621,8 +8127,9 @@ export function initGame(opts) {
         angle: Math.round(normalizeAngle(player.angle) * 10000) / 10000
       },
       plots: plots.map(function (p) {
-        return { status: p.status, stage: p.stage, watered: p.watered };
+        return { status: p.status, stage: p.stage, watered: p.watered, crop: p.crop || 'kangkung', growth: p.growth || 0, need: p.need || 2 };
       }),
+      selectedSeed: selectedSeed,
       inventory: state.inventory
         .filter(function (it) { return it.qty > 0; })
         .map(function (it) { return { id: it.id, qty: it.qty }; }),
@@ -7715,7 +8222,13 @@ export function initGame(opts) {
       var plot = plots[i];
       if (!plot) return;
       plot.status = sp.status;
+      plot.crop = CROPS[sp.crop] ? sp.crop : 'kangkung';
+      plot.need = typeof sp.need === 'number' ? sp.need : cropDef(plot.crop).days;
+      plot.growth = typeof sp.growth === 'number' ? sp.growth
+        : sp.stage >= 2 ? plot.need : Math.max(0, sp.stage);
       plot.stage = sp.stage;
+      syncPlotStage(plot);
+      if (plot.status !== 'tertanam') plot.stage = sp.stage;
       plot.watered = sp.watered;
       refreshPlot(plot);
     });
@@ -7751,6 +8264,7 @@ export function initGame(opts) {
     raka.root.position.set(player.x, 0, player.z);
     raka.root.rotation.y = player.angle;
     camTarget.set(player.x, 0.8, player.z);
+    selectedSeed = CROPS[s.selectedSeed] ? s.selectedSeed : 'kangkung';
     setTool(s.tool);
     lastArea = currentAreaName();
     publishOriginalAssets(elapsed);
@@ -7764,7 +8278,8 @@ export function initGame(opts) {
       money: 25000, harvestedTotal: 0, tool: 'cangkul',
       player: { x: 0, z: 0.95, angle: 0 },
       plots: plots.map(function () { return { status: 'kosong', stage: -1, watered: false }; }),
-      inventory: [{ id: 'bibit-kangkung', qty: 10 }],
+      inventory: [{ id: 'bibit-kangkung', qty: 10 }, { id: 'bibit-bayam', qty: 5 }],
+      selectedSeed: 'kangkung',
       friendship: npcDefaults(0),
       talkedToday: npcDefaults(false),
       firstHarvestDone: false, compostAvailable: true,
@@ -7837,7 +8352,8 @@ export function initGame(opts) {
         if (daily.status === 'available' || daily.status === 'offered') {
           daily.status = 'active';
           daily.acceptedDay = state.day;
-          daily.flags.base = state.harvested;
+          daily.progress = 0;
+          daily.flags = { day: state.day, tpl: DAILY_TEMPLATES.indexOf(dailyStage()) };
           trackedQuestId = 'papan-harian';
           toast('Misi diambil: Misi Harian Papan Pengumuman.', 3000);
           emitState(); updatePrompt();
@@ -7875,6 +8391,14 @@ export function initGame(opts) {
       }
       emitState();
       onEvent({ type: 'autosave', state: snapshot() });
+    },
+    selectSeed: function (cropId) {
+      if (!CROPS[cropId]) return;
+      selectedSeed = cropId;
+      setTool('bibit');
+      toast(ITEM_NAMES[seedItemId(cropId)] + ' dipilih untuk ditanam (sisa ' +
+        itemQty(seedItemId(cropId)) + ' di tas, tumbuh ' + cropNeedDays(cropId) + ' hari disiram).', 3200);
+      updatePrompt();
     },
     setTrackedQuest: function (npcId) {
       trackedQuestId = npcId || 'none';

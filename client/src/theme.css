@@ -1069,10 +1069,12 @@
   .boss-minigame .hud-hearts { display: flex; gap: 2px; justify-content: flex-end; }
   .boss-minigame .hud-heart-wing { flex: 0 0 auto; align-self: center; margin-right: 2px; opacity: .85; transform-origin: center; }
   .boss-minigame .hud-heart-wing.pulsing { animation: boss-heart-wing-pulse .7s ease-out; }
+  /* Ikon sayap HUD Bat: berdenyut dua kali cepat saat Raka terkena serangan */
   @keyframes boss-heart-wing-pulse {
     0% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 0 rgba(167,139,250,0)); }
-    35% { transform: scale(1.45) rotate(-7deg); filter: drop-shadow(0 0 6px rgba(167,139,250,.95)); }
-    70% { transform: scale(1.12) rotate(5deg); }
+    18% { transform: scale(1.45) rotate(-7deg); filter: drop-shadow(0 0 6px rgba(167,139,250,.95)); }
+    36% { transform: scale(1.05) rotate(3deg); }
+    54% { transform: scale(1.4) rotate(-6deg); filter: drop-shadow(0 0 6px rgba(167,139,250,.9)); }
     100% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 0 rgba(167,139,250,0)); }
   }
   .boss-minigame .hud-power-label { text-align: right; margin-top: 3px; font-size: 11px; }
@@ -1250,8 +1252,6 @@ button:active { transform: scale(.965); }
 @media (prefers-reduced-motion: reduce) {
   button, .boss-minigame .end-card, .ms-dialog { transition: none; animation: none; }
 }
-
-/* ===== Lapisan khas Vercel: layar loading/akun (front-*) ===== */
   /* ---------- Alur awal: loading, akun, menu utama, mini games ---------- */
   .front-screen, .overlay {
     font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
@@ -1316,8 +1316,6 @@ button:active { transform: scale(.965); }
   }
   .front-submit { margin-top: 4px; }
   .front-note { margin: 14px 0 0; font-size: 12.5px; line-height: 1.55; color: rgba(243, 236, 217, .85); text-align: left; }
-
-/* ===== Lapisan khas Vercel: modal portal paling atas ===== */
 /* ---------- Modal paling atas (portal) & menu tersuspensi ----------
    Perbaikan bug Mini Games: .overlay biasa (z-45) kalah dari
    .front-screen Mode Select (z-60), sehingga dialog yang dirender

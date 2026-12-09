@@ -12,7 +12,7 @@ export const route: MapRoute = {
   groundColor: 0x6fae4a, groundKind: "grass",
   trees: [[-24, -18, 1.3], [-12, -21, 1.4], [0, -22, 1.5], [12, -21, 1.3], [24, -18, 1.35], [-26, -6, 1.2], [26, -6, 1.25], [-26, 6, 1.15], [26, 8, 1.2]],
   surround: "kampung",
-  blurb: "Hidupkan lagi kebun ini. Cangkul petak, tanam kangkung dari tas, siram tiap hari, panen, lalu jual di kotak dekat gudang. Pohon rambutan raksasa di tengah menunggu kebunnya subur lagi. Lewat gerbang selatan ada Kampung Tengah dan Jalan Kampung.",
+  blurb: "Hidupkan lagi kebun ini. Cangkul petak, tanam bibit sayuran dari tas, siram tiap hari, panen, lalu jual di kotak dekat gudang. Pohon rambutan raksasa di tengah menunggu kebunnya subur lagi. Lewat gerbang selatan ada Kampung Tengah dan Jalan Kampung.",
 };
 
 const VARIANTS = ["round", "ketapang", "pine"] as const;
